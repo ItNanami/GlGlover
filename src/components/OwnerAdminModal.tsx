@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -12,12 +12,14 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Upload,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { BgmPreset, Entity, RealityTheme, SiteConfig } from '../types';
 import { BGM_TRACKS } from '../utils/bgmEngine';
 import { DEFAULT_DISPLAY_SETTINGS, validateSiteLinks } from '../utils/archiveLogic';
+import { compressImageFileToDataUrl, estimateDataUrlKb } from '../utils/imageUpload';
 import { DisplayImageEditor } from './DisplayImageEditor';
 import { TagManagerPanel } from './TagManagerPanel';
 
@@ -93,11 +95,18 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
   const [isBusy, setIsBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<'gate' | 'hero' | null>(null);
+  const [uploadSlotError, setUploadSlotError] = useState<{ gate?: string; hero?: string }>({});
+  const [uploadSlotInfo, setUploadSlotInfo] = useState<{ gate?: string; hero?: string }>({});
+  const gateFileInputRef = useRef<HTMLInputElement | null>(null);
+  const heroFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setDraft(siteConfig);
       setLinkErrors({});
+      setUploadSlotError({});
+      setUploadSlotInfo({});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -105,6 +114,48 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
   useEffect(() => {
     setDraft((prev) => ({ ...prev, customTags: siteConfig.customTags }));
   }, [siteConfig.customTags]);
+
+  const handleUploadSiteImage = async (
+    slot: 'gate' | 'hero',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingSlot(slot);
+    setUploadSlotError((prev) => ({ ...prev, [slot]: undefined }));
+    setUploadSlotInfo((prev) => ({ ...prev, [slot]: undefined }));
+    try {
+      const result = await compressImageFileToDataUrl(file, {
+        maxWidth: 1280,
+        maxHeight: 800,
+        maxChars: 280000,
+      });
+      if (slot === 'gate') {
+        setDraft((prev) => ({ ...prev, gateDisplayImageUrl: result.dataUrl }));
+      } else {
+        setDraft((prev) => ({ ...prev, heroDisplayImageUrl: result.dataUrl }));
+      }
+      setUploadSlotInfo((prev) => ({
+        ...prev,
+        [slot]: `Đã tải & tối ưu ảnh từ máy (${result.kb} KB · ${result.width}×${result.height}) — bấm "Lưu Cấu Hình Công Khai" để áp dụng.`,
+      }));
+      setLinkErrors((prev) => {
+        const key = slot === 'gate' ? 'gateDisplayImageUrl' : 'heroDisplayImageUrl';
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    } catch (err) {
+      setUploadSlotError((prev) => ({
+        ...prev,
+        [slot]: err instanceof Error ? err.message : 'Không thể xử lý tệp ảnh đã chọn.',
+      }));
+    } finally {
+      setUploadingSlot(null);
+      e.target.value = '';
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -427,22 +478,75 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                             htmlFor="cfg-gate-display-url"
                             className="block font-sans text-xs font-bold mb-1"
                           >
-                            Link Ảnh Display Màn Hình Cổng Vào (URL https:// hoặc Kho Tranh)
+                            Link Ảnh Display Màn Hình Cổng Vào (URL https:// hoặc tải từ máy)
                           </label>
                           <input
                             id="cfg-gate-display-url"
                             type="text"
-                            value={draft.gateDisplayImageUrl || ''}
-                            onChange={(e) =>
-                              setDraft({ ...draft, gateDisplayImageUrl: e.target.value })
+                            value={
+                              draft.gateDisplayImageUrl?.startsWith('data:')
+                                ? ''
+                                : draft.gateDisplayImageUrl || ''
                             }
-                            placeholder={DEFAULT_GATE_ARTWORK_URL}
+                            onChange={(e) => {
+                              setDraft({ ...draft, gateDisplayImageUrl: e.target.value });
+                              setUploadSlotInfo((prev) => ({ ...prev, gate: undefined }));
+                              setUploadSlotError((prev) => ({ ...prev, gate: undefined }));
+                            }}
+                            placeholder={
+                              draft.gateDisplayImageUrl?.startsWith('data:')
+                                ? 'Đang dùng ảnh tải từ máy (dán URL để thay thế)'
+                                : DEFAULT_GATE_ARTWORK_URL
+                            }
                             className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
                           />
                           {linkErrors.gateDisplayImageUrl && (
                             <p className="mt-1 text-xs text-[#E11D48] font-sans">
                               {linkErrors.gateDisplayImageUrl}
                             </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            disabled={uploadingSlot === 'gate'}
+                            onClick={() => gateFileInputRef.current?.click()}
+                            className="w-full py-2 px-3 border-2 border-dashed border-[#002BFF] text-[#002BFF] dark:text-[#60A5FA] bg-white dark:bg-[#080E22] font-sans text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#002BFF]/5 disabled:opacity-60 transition-colors"
+                          >
+                            {uploadingSlot === 'gate' ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Đang nén &amp; xử lý ảnh...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>Tải Ảnh Cổng Vào Từ Máy (JPG / PNG / WebP / GIF)</span>
+                              </>
+                            )}
+                          </button>
+                          <input
+                            ref={gateFileInputRef}
+                            id="cfg-gate-display-file"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => handleUploadSiteImage('gate', e)}
+                            className="hidden"
+                          />
+                          {uploadSlotError.gate && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {uploadSlotError.gate}
+                            </p>
+                          )}
+                          {draft.gateDisplayImageUrl?.startsWith('data:image/') && (
+                            <div className="mt-1.5 p-2 bg-blue-50 dark:bg-blue-950/40 border border-[#002BFF]/50 flex items-start gap-1.5 text-[11px] font-sans text-[#002BFF] dark:text-[#93C5FD]">
+                              <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span>
+                                {uploadSlotInfo.gate ||
+                                  `Đang dùng ảnh tải từ máy (${estimateDataUrlKb(draft.gateDisplayImageUrl)} KB).`}
+                              </span>
+                            </div>
                           )}
                         </div>
 
@@ -455,9 +559,11 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                               <button
                                 key={preset.label}
                                 type="button"
-                                onClick={() =>
-                                  setDraft({ ...draft, gateDisplayImageUrl: preset.url })
-                                }
+                                onClick={() => {
+                                  setDraft({ ...draft, gateDisplayImageUrl: preset.url });
+                                  setUploadSlotInfo((prev) => ({ ...prev, gate: undefined }));
+                                  setUploadSlotError((prev) => ({ ...prev, gate: undefined }));
+                                }}
                                 className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] hover:border-[#002BFF] truncate"
                               >
                                 {preset.label}
@@ -468,15 +574,17 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
 
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             setDraft({
                               ...draft,
                               gateDisplayImageUrl: '',
                               gateDisplayPosX: DEFAULT_DISPLAY_SETTINGS.posX,
                               gateDisplayPosY: DEFAULT_DISPLAY_SETTINGS.posY,
                               gateDisplayScale: DEFAULT_DISPLAY_SETTINGS.scale,
-                            })
-                          }
+                            });
+                            setUploadSlotInfo((prev) => ({ ...prev, gate: undefined }));
+                            setUploadSlotError((prev) => ({ ...prev, gate: undefined }));
+                          }}
                           className="px-2.5 py-1.5 border border-[#E11D48]/60 text-[#E11D48] font-tech text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#E11D48] hover:text-white transition-colors"
                         >
                           <RotateCcw className="w-3 h-3" />
@@ -519,17 +627,70 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                           <input
                             id="cfg-hero-display-url"
                             type="text"
-                            value={draft.heroDisplayImageUrl || ''}
-                            onChange={(e) =>
-                              setDraft({ ...draft, heroDisplayImageUrl: e.target.value })
+                            value={
+                              draft.heroDisplayImageUrl?.startsWith('data:')
+                                ? ''
+                                : draft.heroDisplayImageUrl || ''
                             }
-                            placeholder="https://... hoặc chọn Kho Tranh Mẫu"
+                            onChange={(e) => {
+                              setDraft({ ...draft, heroDisplayImageUrl: e.target.value });
+                              setUploadSlotInfo((prev) => ({ ...prev, hero: undefined }));
+                              setUploadSlotError((prev) => ({ ...prev, hero: undefined }));
+                            }}
+                            placeholder={
+                              draft.heroDisplayImageUrl?.startsWith('data:')
+                                ? 'Đang dùng ảnh tải từ máy (dán URL để thay thế)'
+                                : 'https://... hoặc tải ảnh từ máy bên dưới'
+                            }
                             className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
                           />
                           {linkErrors.heroDisplayImageUrl && (
                             <p className="mt-1 text-xs text-[#E11D48] font-sans">
                               {linkErrors.heroDisplayImageUrl}
                             </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            disabled={uploadingSlot === 'hero'}
+                            onClick={() => heroFileInputRef.current?.click()}
+                            className="w-full py-2 px-3 border-2 border-dashed border-[#002BFF] text-[#002BFF] dark:text-[#60A5FA] bg-white dark:bg-[#080E22] font-sans text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#002BFF]/5 disabled:opacity-60 transition-colors"
+                          >
+                            {uploadingSlot === 'hero' ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Đang nén &amp; xử lý ảnh...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>Tải Ảnh Đại Sảnh Từ Máy (JPG / PNG / WebP / GIF)</span>
+                              </>
+                            )}
+                          </button>
+                          <input
+                            ref={heroFileInputRef}
+                            id="cfg-hero-display-file"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => handleUploadSiteImage('hero', e)}
+                            className="hidden"
+                          />
+                          {uploadSlotError.hero && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {uploadSlotError.hero}
+                            </p>
+                          )}
+                          {draft.heroDisplayImageUrl?.startsWith('data:image/') && (
+                            <div className="mt-1.5 p-2 bg-blue-50 dark:bg-blue-950/40 border border-[#002BFF]/50 flex items-start gap-1.5 text-[11px] font-sans text-[#002BFF] dark:text-[#93C5FD]">
+                              <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span>
+                                {uploadSlotInfo.hero ||
+                                  `Đang dùng ảnh tải từ máy (${estimateDataUrlKb(draft.heroDisplayImageUrl)} KB).`}
+                              </span>
+                            </div>
                           )}
                         </div>
 
@@ -542,9 +703,11 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                               <button
                                 key={preset.label}
                                 type="button"
-                                onClick={() =>
-                                  setDraft({ ...draft, heroDisplayImageUrl: preset.url })
-                                }
+                                onClick={() => {
+                                  setDraft({ ...draft, heroDisplayImageUrl: preset.url });
+                                  setUploadSlotInfo((prev) => ({ ...prev, hero: undefined }));
+                                  setUploadSlotError((prev) => ({ ...prev, hero: undefined }));
+                                }}
                                 className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] hover:border-[#002BFF] truncate"
                               >
                                 {preset.label}
@@ -555,15 +718,17 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
 
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             setDraft({
                               ...draft,
                               heroDisplayImageUrl: '',
                               heroDisplayPosX: DEFAULT_DISPLAY_SETTINGS.posX,
                               heroDisplayPosY: DEFAULT_DISPLAY_SETTINGS.posY,
                               heroDisplayScale: DEFAULT_DISPLAY_SETTINGS.scale,
-                            })
-                          }
+                            });
+                            setUploadSlotInfo((prev) => ({ ...prev, hero: undefined }));
+                            setUploadSlotError((prev) => ({ ...prev, hero: undefined }));
+                          }}
                           className="px-2.5 py-1.5 border border-[#E11D48]/60 text-[#E11D48] font-tech text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#E11D48] hover:text-white transition-colors"
                         >
                           <RotateCcw className="w-3 h-3" />

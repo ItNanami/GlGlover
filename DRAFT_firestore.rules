@@ -51,9 +51,18 @@ service cloud.firestore {
     function isOptionalDisplayUrl(data, field) {
       return !(field in data) || (
         data[field] is string
-        && data[field].size() >= 1
-        && data[field].size() <= 2048
-        && data[field].matches('^(https://.*|/src/assets/images/.*)$')
+        && (
+          (
+            data[field].size() >= 1
+            && data[field].size() <= 2048
+            && data[field].matches('^(https://.*|/src/assets/images/.*)$')
+          ) || (
+            data[field].size() >= 30
+            && data[field].size() <= 350000
+            && data[field].split(',').size() == 2
+            && data[field].split(',')[0].matches('^data:image/(jpeg|jpg|png|webp|gif);base64$')
+          )
+        )
       );
     }
 

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Eye, Loader2, Plus, Upload, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Eye, Loader2, Plus, Upload, X } from 'lucide-react';
 import type {
   AnomalyClass,
   Entity,
@@ -14,6 +14,7 @@ import {
   normalizeTag,
   validateEntityDraft,
 } from '../utils/archiveLogic';
+import { compressImageFileToDataUrl, estimateDataUrlKb } from '../utils/imageUpload';
 import { DisplayImageEditor } from './DisplayImageEditor';
 
 interface RegisterEntityModalProps {
@@ -103,11 +104,17 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [uploadAvatarError, setUploadAvatarError] = useState<string | null>(null);
+  const [uploadAvatarInfo, setUploadAvatarInfo] = useState<string | null>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrors({});
     setSubmitError(null);
+    setUploadAvatarError(null);
+    setUploadAvatarInfo(null);
 
     const source = editingEntity || prefillDraft;
     if (source) {
@@ -209,17 +216,37 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
     }
   };
 
-  const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAvatarUrl(reader.result);
-        setSvgArtVariant(undefined);
-      }
-    };
-    reader.readAsDataURL(file);
+    setIsUploadingAvatar(true);
+    setUploadAvatarError(null);
+    setUploadAvatarInfo(null);
+    try {
+      const result = await compressImageFileToDataUrl(file, {
+        maxWidth: 960,
+        maxHeight: 1200,
+        maxChars: 330000,
+      });
+      setAvatarUrl(result.dataUrl);
+      setSvgArtVariant(undefined);
+      setUploadAvatarInfo(
+        `Đã tải & tối ưu ảnh từ máy (${result.kb} KB · ${result.width}×${result.height}) — sẵn sàng lưu lên đám mây.`
+      );
+      setErrors((prev) => {
+        if (!prev.avatarUrl) return prev;
+        const next = { ...prev };
+        delete next.avatarUrl;
+        return next;
+      });
+    } catch (err) {
+      setUploadAvatarError(
+        err instanceof Error ? err.message : 'Không thể xử lý tệp ảnh đã chọn.'
+      );
+    } finally {
+      setIsUploadingAvatar(false);
+      e.target.value = '';
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -636,17 +663,23 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
 
               <div>
                 <label htmlFor="avatar-url-input" className="block font-sans text-xs font-bold mb-1">
-                  Đường Dẫn Ảnh Display (URL)
+                  Đường Dẫn Ảnh Display (URL https://)
                 </label>
                 <input
                   id="avatar-url-input"
                   type="text"
-                  value={avatarUrl}
+                  value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
                   onChange={(e) => {
                     setAvatarUrl(e.target.value);
                     setSvgArtVariant(undefined);
+                    setUploadAvatarInfo(null);
+                    setUploadAvatarError(null);
                   }}
-                  placeholder="https://... hoặc chọn Kho Tranh Mẫu"
+                  placeholder={
+                    avatarUrl.startsWith('data:')
+                      ? 'Đang dùng ảnh tải từ máy (dán URL vào đây để thay thế)'
+                      : 'https://... hoặc tải ảnh từ máy bên dưới'
+                  }
                   className="w-full px-2.5 py-1.5 font-tech text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
                 />
                 {errors.avatarUrl && (
@@ -655,30 +688,59 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
               </div>
 
               <div>
-                <label
-                  htmlFor="avatar-file-upload"
-                  className="block font-sans text-xs font-bold mb-1"
+                <span className="block font-sans text-xs font-bold mb-1">
+                  Tải Ảnh Từ Máy (Tự Nén &amp; Lưu Công Khai Trên Đám Mây)
+                </span>
+                <button
+                  type="button"
+                  disabled={isUploadingAvatar}
+                  onClick={() => avatarFileInputRef.current?.click()}
+                  className="w-full py-2 px-3 border-2 border-dashed border-[#0022FF] text-[#0022FF] dark:text-[#60A5FA] font-sans text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#0022FF]/5 disabled:opacity-60 transition-colors"
                 >
-                  Hoặc Tải Ảnh Cục Bộ (Lưu Trên Máy Này)
-                </label>
-                <label
-                  htmlFor="avatar-file-upload"
-                  className="w-full py-2 px-3 border border-dashed border-[#0022FF] text-[#0022FF] dark:text-[#60A5FA] font-sans text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#0022FF]/5"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Chọn Tệp Hình Ảnh</span>
-                </label>
+                  {isUploadingAvatar ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang nén &amp; xử lý ảnh...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Chọn Ảnh Từ Máy (JPG / PNG / WebP / GIF)</span>
+                    </>
+                  )}
+                </button>
                 <input
+                  ref={avatarFileInputRef}
                   id="avatar-file-upload"
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
                   onChange={handleUploadFile}
-                  className="sr-only"
+                  className="hidden"
                 />
-                {avatarUrl.startsWith('data:') && (
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Lưu ý: Để ảnh hiển thị cho mọi người trên đám mây, hãy dùng đường dẫn URL hoặc Kho Tranh Mẫu bên dưới.
-                  </p>
+                {uploadAvatarError && (
+                  <p className="mt-1.5 text-xs text-[#E11D48] font-sans">{uploadAvatarError}</p>
+                )}
+                {avatarUrl.startsWith('data:image/') && (
+                  <div className="mt-1.5 p-2 bg-blue-50 dark:bg-blue-950/40 border border-[#002BFF]/50 flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-1.5 text-[11px] font-sans text-[#002BFF] dark:text-[#93C5FD]">
+                      <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        {uploadAvatarInfo ||
+                          `Đang dùng ảnh tải từ máy (${estimateDataUrlKb(avatarUrl)} KB) — lưu đồng bộ công khai trên đám mây.`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAvatarUrl(PRESET_PORTRAITS[0].avatarUrl || '');
+                        setUploadAvatarInfo(null);
+                        setUploadAvatarError(null);
+                      }}
+                      className="text-[11px] font-bold text-[#E11D48] hover:underline shrink-0"
+                    >
+                      Gỡ ảnh
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -692,6 +754,8 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
                       key={presetItem.label}
                       type="button"
                       onClick={() => {
+                        setUploadAvatarInfo(null);
+                        setUploadAvatarError(null);
                         if (presetItem.svgArtVariant) {
                           setSvgArtVariant(presetItem.svgArtVariant);
                           setAvatarUrl('');

@@ -92,9 +92,9 @@
         },
         "avatarUrl": {
           "type": "string",
-          "description": "Đường dẫn ảnh chân dung.",
+          "description": "Đường dẫn ảnh chân dung (https://, tranh mẫu, hoặc ảnh tải từ máy đã nén WebP/JPEG tối đa 350.000 ký tự).",
           "minLength": 1,
-          "maxLength": 2048
+          "maxLength": 350000
         },
         "avatarPosX": {
           "type": "integer",
@@ -261,10 +261,9 @@
         },
         "gateDisplayImageUrl": {
           "type": "string",
-          "description": "Đường dẫn ảnh hiển thị tại màn hình cổng vào chính.",
+          "description": "Đường dẫn ảnh hiển thị tại màn hình cổng vào chính (https://, tranh mẫu, hoặc ảnh tải từ máy đã nén).",
           "minLength": 1,
-          "maxLength": 2048,
-          "pattern": "^(https://.*|/src/assets/images/.*)$"
+          "maxLength": 350000
         },
         "gateDisplayPosX": {
           "type": "integer",
@@ -280,10 +279,9 @@
         },
         "heroDisplayImageUrl": {
           "type": "string",
-          "description": "Đường dẫn ảnh hiển thị tại khung Đại Sảnh lưu trữ.",
+          "description": "Đường dẫn ảnh hiển thị tại khung Đại Sảnh lưu trữ (https://, tranh mẫu, hoặc ảnh tải từ máy đã nén).",
           "minLength": 1,
-          "maxLength": 2048,
-          "pattern": "^(https://.*|/src/assets/images/.*)$"
+          "maxLength": 350000
         },
         "heroDisplayPosX": {
           "type": "integer",

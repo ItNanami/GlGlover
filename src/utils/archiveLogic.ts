@@ -392,14 +392,33 @@ export function sanitizeHttpsUrl(raw?: string | null): string | undefined {
   return trimmed;
 }
 
+export const MAX_DISPLAY_DATA_URL_CHARS = 350000;
+
 export function sanitizeDisplayImageUrl(raw?: string | null): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) return undefined;
+  if (!trimmed) return undefined;
   if (trimmed.includes('/assets/aistudio/')) return undefined;
-  if (/^https:\/\/\S+$/.test(trimmed) || /^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/.test(trimmed)) {
+
+  if (
+    trimmed.length <= 2048 &&
+    (/^https:\/\/\S+$/.test(trimmed) || /^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/.test(trimmed))
+  ) {
     return trimmed;
   }
+
+  if (trimmed.length >= 30 && trimmed.length <= MAX_DISPLAY_DATA_URL_CHARS) {
+    const parts = trimmed.split(',');
+    if (
+      parts.length === 2 &&
+      /^data:image\/(jpeg|jpg|png|webp|gif);base64$/.test(parts[0]) &&
+      parts[1].length >= 4 &&
+      /^[A-Za-z0-9+/=]+$/.test(parts[1])
+    ) {
+      return trimmed;
+    }
+  }
+
   return undefined;
 }
 
@@ -432,11 +451,11 @@ export function validateSiteLinks(config: Partial<SiteConfig>): {
   }
   if (!isValidOptionalDisplayUrl(config.gateDisplayImageUrl)) {
     errors.gateDisplayImageUrl =
-      'Ảnh hiển thị Cổng Vào phải là link https:// hoặc ảnh từ Kho Tranh Mẫu (tối đa 2048 ký tự).';
+      'Ảnh hiển thị Cổng Vào phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy (JPG/PNG/WebP/GIF đã nén).';
   }
   if (!isValidOptionalDisplayUrl(config.heroDisplayImageUrl)) {
     errors.heroDisplayImageUrl =
-      'Ảnh hiển thị Đại Sảnh phải là link https:// hoặc ảnh từ Kho Tranh Mẫu (tối đa 2048 ký tự).';
+      'Ảnh hiển thị Đại Sảnh phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy (JPG/PNG/WebP/GIF đã nén).';
   }
   return {
     valid: Object.keys(errors).length === 0,
@@ -481,11 +500,10 @@ export function validateEntityDraft(draft: Partial<EntityDraft>): {
   if (
     draft.avatarUrl !== undefined &&
     draft.avatarUrl.trim().length > 0 &&
-    !draft.avatarUrl.trim().startsWith('data:') &&
     !isValidOptionalDisplayUrl(draft.avatarUrl)
   ) {
     errors.avatarUrl =
-      'Đường dẫn ảnh chân dung phải bắt đầu bằng https:// hoặc chọn từ Kho Tranh Mẫu.';
+      'Ảnh chân dung phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy hợp lệ (JPG/PNG/WebP/GIF dưới 250 KB sau khi nén).';
   }
 
   if (!isValidOptionalHttpsUrl(draft.aiStudioUrl)) {

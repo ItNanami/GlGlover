@@ -183,6 +183,12 @@ test('normalizeDisplaySettings, getDisplayImageStyle, and sanitizeDisplayImageUr
   );
   assert.equal(sanitizeDisplayImageUrl('/assets/aistudio/foo.jpg'), undefined);
   assert.equal(sanitizeDisplayImageUrl('https://cdn.example.com/portrait.png'), 'https://cdn.example.com/portrait.png');
+
+  const validWebpDataUrl = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  assert.equal(sanitizeDisplayImageUrl(validWebpDataUrl), validWebpDataUrl);
+  assert.equal(sanitizeDisplayImageUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), undefined);
+  assert.equal(sanitizeDisplayImageUrl('data:text/html;base64,PHNjcmlwdD48L3NjcmlwdD4='), undefined);
+  assert.equal(sanitizeDisplayImageUrl('data:image/png;base64,' + 'A'.repeat(360000)), undefined);
 });
 
 test('validateEntityDraft enforces blueprint min/max character limits and optional HTTPS URLs', () => {
