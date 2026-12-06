@@ -1,218 +1,602 @@
-import React, { useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Inbox,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type {
+  AgeVerificationRequest,
+  AgeVerificationSubmissionDraft,
+  PasserbyProfile,
+} from '../types';
+import {
+  buildDefaultPasserbyProfile,
+  validateAgeVerificationDraft,
+} from '../utils/archiveLogic';
+import { compressImageFileToDataUrl, estimateDataUrlKb } from '../utils/imageUpload';
 
 interface RealityCheckModalProps {
   isOpen: boolean;
-  onClose: (verifiedLabel: string) => void;
+  onClose: () => void;
+  user: User | null;
+  isOwner: boolean;
+  profile: PasserbyProfile | null;
+  verificationRecord: AgeVerificationRequest | null;
+  pendingInboxCount?: number;
+  onSignIn: () => Promise<void>;
+  onSubmitProof: (draft: AgeVerificationSubmissionDraft) => Promise<void>;
+  onWithdrawRequest: () => Promise<void>;
+  onEnterContaminated: () => void;
+  onOpenOwnerInbox?: () => void;
 }
 
-const CAPTCHA_CELLS = [
-  { id: 0, label: 'Hào Quang Lục Dực', type: 'eye' },
-  { id: 1, label: 'Cột Điện Số 00 · 66kV', type: 'pole' },
-  { id: 2, label: 'Biển Báo Rẽ Trái Thứ 6', type: 'sign' },
-  { id: 3, label: 'Bóng Người Qua Đường 04:44', type: 'shadow' },
-  { id: 4, label: 'Đồng Tử Sao Đỏ', type: 'star' },
-  { id: 5, label: 'Mạng Lưới Cáp Cao Thế', type: 'wire' },
-  { id: 6, label: 'Vạch Kẻ Đường 04:44', type: 'bench' },
-  { id: 7, label: 'Bầu Trời Màn Hình Xanh', type: 'crt' },
-  { id: 8, label: 'Biển Báo Bạc Lỏng', type: 'mirror' },
-];
+export const RealityCheckModal: React.FC<RealityCheckModalProps> = ({
+  isOpen,
+  onClose,
+  user,
+  isOwner,
+  profile,
+  verificationRecord,
+  pendingInboxCount = 0,
+  onSignIn,
+  onSubmitProof,
+  onWithdrawRequest,
+  onEnterContaminated,
+  onOpenOwnerInbox,
+}) => {
+  const [proofImageUrl, setProofImageUrl] = useState('');
+  const [declaredBirthYear, setDeclaredBirthYear] = useState('');
+  const [note, setNote] = useState('');
+  const [confirmedAdult, setConfirmedAdult] = useState(false);
+  const [isEditingPending, setIsEditingPending] = useState(false);
 
-export const RealityCheckModal: React.FC<RealityCheckModalProps> = ({ isOpen, onClose }) => {
-  const [selected, setSelected] = useState<number[]>([]);
-  const [glitching, setGlitching] = useState(false);
-  const [seedOffset, setSeedOffset] = useState(0);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadInfo, setUploadInfo] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setUploadInfo(null);
+    setIsEditingPending(false);
+    setConfirmedAdult(false);
+    if (verificationRecord && verificationRecord.status !== 'approved') {
+      setProofImageUrl(verificationRecord.proofImageUrl || '');
+      setDeclaredBirthYear(
+        verificationRecord.declaredBirthYear ? String(verificationRecord.declaredBirthYear) : ''
+      );
+      setNote(verificationRecord.note || '');
+    } else {
+      setProofImageUrl('');
+      setDeclaredBirthYear('');
+      setNote('');
+    }
+  }, [isOpen, verificationRecord]);
 
   if (!isOpen) return null;
 
-  const toggleSquare = (idx: number) => {
-    setSelected((prev) =>
-      prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
-    );
+  const activeProfile =
+    user
+      ? profile || buildDefaultPasserbyProfile(user.uid, user.displayName, user.photoURL)
+      : null;
+
+  const handleUploadProofFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploading(true);
+    setErrorMsg(null);
+    setUploadInfo(null);
+    try {
+      const result = await compressImageFileToDataUrl(file, {
+        maxWidth: 1024,
+        maxHeight: 1024,
+        maxChars: 260000,
+      });
+      setProofImageUrl(result.dataUrl);
+      setUploadInfo(
+        `Đã tải & nén ảnh minh chứng (${result.kb} KB · ${result.width}×${result.height}).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc ảnh minh chứng đã chọn.');
+    } finally {
+      setIsUploading(false);
+      e.target.value = '';
+    }
   };
 
-  const triggerComplete = (statusText: string) => {
-    setGlitching(true);
-    window.setTimeout(() => {
-      setGlitching(false);
-      setSelected([]);
-      onClose(statusText);
-    }, 260);
+  const handleSignInClick = async () => {
+    setIsSigningIn(true);
+    setErrorMsg(null);
+    try {
+      await onSignIn();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đăng nhập Google.');
+    } finally {
+      setIsSigningIn(false);
+    }
   };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !activeProfile) return;
+
+    if (!confirmedAdult) {
+      setErrorMsg('Vui lòng đánh dấu xác nhận bạn đã đủ 18 tuổi trước khi gửi minh chứng.');
+      return;
+    }
+
+    const draft: AgeVerificationSubmissionDraft = {
+      requesterName: activeProfile.displayName,
+      requesterCallsign: activeProfile.callsign,
+      declaredBirthYear: declaredBirthYear.trim() || undefined,
+      note: note.trim() || undefined,
+      proofImageUrl,
+    };
+
+    const check = validateAgeVerificationDraft(draft);
+    if (!check.valid) {
+      const firstErr = Object.values(check.errors)[0] || 'Vui lòng kiểm tra lại ảnh minh chứng.';
+      setErrorMsg(firstErr);
+      return;
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await onSubmitProof(draft);
+      setIsEditingPending(false);
+      setSuccessMsg(
+        'Đã gửi ảnh minh chứng trực tiếp vào Hòm Thư Chủ Quán. Vui lòng chờ Chủ Quán xét duyệt để mở khóa Tần Số Ô Nhiễm.'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể gửi minh chứng.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleWithdraw = async () => {
+    setIsSubmitting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await onWithdrawRequest();
+      setProofImageUrl('');
+      setDeclaredBirthYear('');
+      setNote('');
+      setIsEditingPending(false);
+      setSuccessMsg('Đã thu hồi yêu cầu và xóa ảnh minh chứng khỏi hòm thư.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể thu hồi yêu cầu.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const status = verificationRecord?.status ?? 'none';
+  const showUploadForm =
+    Boolean(user && !isOwner) &&
+    (status === 'none' || status === 'rejected' || (status === 'pending' && isEditingPending));
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040712]/82"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040712]/85 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="reality-check-title"
+      aria-labelledby="age-verify-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) triggerComplete('Người Qua Đường (PASSERBY)');
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className={`retro-box w-full max-w-[440px] overflow-hidden transition-transform duration-150 ${
-          glitching ? 'scale-[0.98] translate-x-1 -translate-y-0.5 invert' : ''
-        }`}
+        data-testid="age-verification-modal"
+        className="retro-box w-full max-w-[540px] max-h-[92vh] flex flex-col overflow-hidden my-auto"
       >
-        <div className="retro-titlebar">
-          <span>SYSTEM://KIEM_CHUNG_NHAN_TINH.EXE</span>
+        {/* Titlebar */}
+        <div className="retro-titlebar shrink-0">
+          <span className="font-bold truncate">
+            SYSTEM://XAC_MINH_NHAN_TINH_18+.EXE
+          </span>
           <button
             type="button"
-            onClick={() => triggerComplete('Người Qua Đường Phi Nhân')}
-            aria-label="Đóng hộp thoại kiểm chứng nhân tính"
+            onClick={onClose}
+            aria-label="Đóng cửa sổ xác minh độ tuổi"
             className="w-6 h-6 bg-white text-[#002BFF] border border-[#070B19] font-black text-base leading-none flex items-center justify-center hover:bg-[#E11D48] hover:text-white"
           >
             ×
           </button>
         </div>
 
-        {/* Captcha Banner matching attached prototype */}
-        <div className="relative p-4 text-white bg-gradient-to-br from-[#064E63] via-[#0B3B8C] to-[#002BFF]">
-          <div className="font-pixel text-xs opacity-90">Hãy chọn tất cả các ô có chứa</div>
-          <h2 id="reality-check-title" className="font-pixel text-3xl font-bold leading-tight my-0.5">
-            một con người
+        {/* Weirdcore BSOD Header Banner */}
+        <div className="relative p-4 text-white bg-gradient-to-br from-[#18040E] via-[#4C0519] to-[#002BFF] border-b-2 border-[#070B19] shrink-0">
+          <div className="font-tech text-[10px] tracking-wider text-[#FFE4E6] uppercase">
+            CỔNG KIỂM CHỨNG NHÂN TÍNH · PHÂN KHU 18+
+          </div>
+          <h2
+            id="age-verify-modal-title"
+            className="font-pixel text-2xl sm:text-3xl font-bold leading-tight mt-0.5"
+          >
+            Xác Minh Độ Tuổi · Tần Số Ô Nhiễm
           </h2>
-          <div className="font-pixel text-[11px] opacity-85">
-            Nếu không có ai dưới cột điện số 00, nhấn Bỏ Qua — 通行、標識につき。
-          </div>
-          <div
-            aria-hidden="true"
-            className="absolute right-3.5 bottom-3.5 w-10 h-10 border-2 border-white bg-[#1D4ED8]/85 flex items-center justify-center font-pixel text-xl shadow-[3px_3px_0_#070B19]"
-          >
-            ←
-          </div>
+          <p className="font-tech text-[11px] text-sky-100/90 mt-1 leading-relaxed">
+            Các hồ sơ thuộc phân loại <strong>Tần Số Ô Nhiễm (CONTAMINATED // 汚染波長)</strong> bị niêm phong. Chỉ tài khoản đã gửi minh chứng ảnh và được <strong>Chủ Quán duyệt</strong> mới được phép truy cập.
+          </p>
         </div>
 
-        {/* 3x3 Grid */}
-        <div className="p-3 grid grid-cols-3 gap-1.5 bg-white">
-          {CAPTCHA_CELLS.map((cell, idx) => {
-            const actualIndex = (idx + seedOffset) % CAPTCHA_CELLS.length;
-            const item = CAPTCHA_CELLS[actualIndex];
-            const isChecked = selected.includes(idx);
+        {/* Body */}
+        <div className="p-4 sm:p-5 overflow-y-auto bg-[var(--bg-surface)] space-y-4">
+          {/* State 1: Guest not signed in */}
+          {!user && (
+            <div className="space-y-4">
+              <div className="p-3.5 bg-[var(--bg-sub)] border-2 border-[var(--border)] space-y-2">
+                <div className="flex items-center gap-2 font-pixel text-sm font-bold text-[var(--crimson)]">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>CẦN ĐĂNG NHẬP TÀI KHOẢN NGƯỜI SANG ĐƯỜNG</span>
+                </div>
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                  Quyền truy cập <strong>Tần Số Ô Nhiễm</strong> được cấp trực tiếp theo từng tài khoản Google sau khi Chủ Quán kiểm duyệt ảnh minh chứng trong Hòm Thư.
+                </p>
+                <ol className="text-xs text-[var(--text-main)] space-y-1 list-decimal list-inside pt-1">
+                  <li>Đăng nhập Google để định danh tài khoản Người Sang Đường.</li>
+                  <li>Tải ảnh minh chứng độ tuổi (che thông tin nhạy cảm, chỉ giữ rõ năm sinh).</li>
+                  <li>Ảnh được gửi trực tiếp vào Hòm Thư Chủ Quán để xét duyệt mở khóa.</li>
+                </ol>
+              </div>
 
-            return (
-              <button
-                key={cell.id}
-                type="button"
-                onClick={() => toggleSquare(idx)}
-                aria-pressed={isChecked}
-                aria-label={`Ô thứ ${idx + 1}: ${item.label}`}
-                className={`relative aspect-square border-2 overflow-hidden flex items-center justify-center bg-[#050814] transition-transform ${
-                  isChecked
-                    ? 'border-[#E11D48] outline-4 outline-[#E11D48] scale-95'
-                    : 'border-[#BFDBFE] hover:border-[#002BFF]'
-                }`}
-              >
-                <svg viewBox="0 0 80 80" className="w-full h-full" fill="none">
-                  {item.type === 'eye' && (
-                    <>
-                      <path d="M10 40 Q40 16 70 40 Q40 64 10 40 Z" stroke="#38BDF8" strokeWidth="2.5" />
-                      <circle cx="40" cy="40" r="10" stroke="#002BFF" strokeWidth="2.2" />
-                      <circle cx="40" cy="40" r="4.5" fill="#E11D48" />
-                    </>
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={handleSignInClick}
+                  data-testid="age-verify-signin-btn"
+                  className="px-4 py-2.5 bg-[#002BFF] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#1D4ED8] font-pixel text-xs sm:text-sm font-bold inline-flex items-center gap-2 disabled:opacity-60"
+                >
+                  {isSigningIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4" />
                   )}
-                  {item.type === 'pole' && (
-                    <>
-                      <rect x="36" y="6" width="8" height="68" fill="#38BDF8" />
-                      <rect x="16" y="20" width="48" height="4" fill="#FFFFFF" />
-                      <path d="M0 24 Q40 44 80 22" stroke="#38BDF8" strokeWidth="1.5" />
-                    </>
-                  )}
-                  {item.type === 'sign' && (
-                    <>
-                      <circle cx="40" cy="40" r="24" fill="#002BFF" stroke="#FFFFFF" strokeWidth="2.5" />
-                      <path d="M48 48 L48 36 Q48 30 40 30 L32 30 L32 24 L22 33 L32 42 L32 36 L40 36 L40 48 Z" fill="#FFF" />
-                    </>
-                  )}
-                  {item.type === 'shadow' && (
-                    <>
-                      <circle cx="40" cy="26" r="10" fill="#38BDF8" />
-                      <path d="M24 72 L32 40 L48 40 L56 72" fill="#38BDF8" />
-                      <text x="34" y="30" className="fill-[#E11D48] text-[12px] font-bold">
-                        ?
-                      </text>
-                    </>
-                  )}
-                  {item.type === 'star' && (
-                    <>
-                      <circle cx="40" cy="40" r="26" stroke="#38BDF8" strokeDasharray="3 3" strokeWidth="1.5" />
-                      <path d="M40 14 L46 34 L66 40 L46 46 L40 66 L34 46 L14 40 L34 34 Z" fill="#E11D48" />
-                    </>
-                  )}
-                  {item.type === 'wire' && (
-                    <>
-                      <path d="M4 12 L76 68 M76 12 L4 68 M4 40 L76 40" stroke="#38BDF8" strokeWidth="2" />
-                      <circle cx="40" cy="40" r="8" stroke="#E11D48" strokeWidth="2" />
-                    </>
-                  )}
-                  {item.type === 'bench' && (
-                    <>
-                      <rect x="14" y="42" width="52" height="8" fill="#002BFF" />
-                      <line x1="22" y1="50" x2="22" y2="66" stroke="#38BDF8" strokeWidth="3" />
-                      <line x1="58" y1="50" x2="58" y2="66" stroke="#38BDF8" strokeWidth="3" />
-                      <text x="16" y="28" className="fill-[#38BDF8] font-mono text-[11px] font-bold">
-                        04:44
-                      </text>
-                    </>
-                  )}
-                  {item.type === 'crt' && (
-                    <>
-                      <rect x="14" y="18" width="52" height="42" fill="#002BFF" stroke="#FFFFFF" strokeWidth="2" />
-                      <line x1="20" y1="32" x2="60" y2="32" stroke="#E11D48" strokeWidth="2" strokeDasharray="4 2" />
-                      <line x1="20" y1="44" x2="54" y2="44" stroke="#FFFFFF" strokeWidth="2" />
-                    </>
-                  )}
-                  {item.type === 'mirror' && (
-                    <>
-                      <rect x="18" y="18" width="20" height="20" stroke="#38BDF8" strokeWidth="2" />
-                      <rect x="42" y="18" width="20" height="20" stroke="#38BDF8" strokeWidth="2" />
-                      <rect x="30" y="44" width="20" height="20" stroke="#E11D48" strokeWidth="2" />
-                    </>
-                  )}
-                </svg>
-
-                {isChecked && (
-                  <span className="absolute top-1 left-1 w-5 h-5 bg-[#002BFF] text-white border border-white font-pixel text-xs flex items-center justify-center">
-                    ✓
+                  <span>
+                    {isSigningIn ? 'ĐANG XÁC THỰC...' : 'ĐĂNG NHẬP GOOGLE ĐỂ XÁC MINH'}
                   </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* State 2: Verified Owner */}
+          {user && isOwner && (
+            <div className="space-y-4">
+              <div className="p-4 bg-[#070B19] text-white border-2 border-[#38BDF8] space-y-2">
+                <div className="flex items-center gap-2 font-pixel text-base font-bold text-[#38BDF8]">
+                  <ShieldCheck className="w-5 h-5" />
+                  <span>CHỦ QUÁN · TỰ ĐỘNG MỞ KHÓA TẦN SỐ Ô NHIỄM</span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Bạn đang đăng nhập bằng tài khoản Chủ Quán ({user.email}). Bạn có toàn quyền xem, đăng tải hồ sơ Tần Số Ô Nhiễm và xét duyệt ảnh minh chứng của Người Sang Đường trong Hòm Thư Chủ Quán.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {onOpenOwnerInbox && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenOwnerInbox();
+                    }}
+                    className="flex-1 px-3.5 py-2.5 bg-[#E11D48] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#BE123C] font-pixel text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Inbox className="w-4 h-4" />
+                    <span>
+                      MỞ HÒM THƯ CHỦ QUÁN
+                      {pendingInboxCount > 0 ? ` (${pendingInboxCount} CHỜ)` : ''}
+                    </span>
+                  </button>
                 )}
-              </button>
-            );
-          })}
-        </div>
 
-        {/* Footer Controls */}
-        <div className="px-3 py-2.5 bg-[#F8FAFC] border-t border-[#BFDBFE] flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setSeedOffset((prev) => prev + 2)}
-            aria-label="Trộn lại lưới kiểm chứng"
-            className="px-2.5 py-1 border-2 border-[#002BFF] bg-white text-[#070B19] hover:bg-[#002BFF] hover:text-white inline-flex items-center gap-1 font-pixel text-xs"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onEnterContaminated();
+                    onClose();
+                  }}
+                  className="px-3.5 py-2.5 bg-[#002BFF] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#1D4ED8] font-pixel text-xs font-bold"
+                >
+                  VÀO TẦN SỐ Ô NHIỄM →
+                </button>
+              </div>
+            </div>
+          )}
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                triggerComplete(
-                  selected.length > 0 ? 'Kẻ Mộng Du Đã Xác Thực' : 'Người Qua Đường Tỉnh Thức'
-                )
-              }
-              className="px-3 py-1.5 border-2 border-[#002BFF] bg-white text-[#070B19] hover:bg-[#002BFF] hover:text-white font-pixel text-xs font-bold"
-            >
-              Xác Minh ({selected.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => triggerComplete('Người Qua Đường (PASSERBY // 通行人)')}
-              className="px-3 py-1.5 bg-[#002BFF] text-white border-2 border-[#070B19] shadow-[2px_2px_0px_#070B19] hover:bg-[#1D4ED8] font-pixel text-xs font-bold"
-            >
-              Bỏ Qua
-            </button>
-          </div>
+          {/* State 3: Approved User */}
+          {user && !isOwner && status === 'approved' && (
+            <div className="space-y-4">
+              <div className="p-4 bg-emerald-50 dark:bg-emerald-950/35 border-2 border-emerald-600 space-y-2">
+                <div className="flex items-center gap-2 font-pixel text-base font-bold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>[✓] ĐÃ XÁC MINH ĐỘ TUỔI 18+</span>
+                </div>
+                <p className="text-xs text-[var(--text-main)] leading-relaxed">
+                  Chủ Quán đã phê duyệt minh chứng của tài khoản{' '}
+                  <strong>{activeProfile?.displayName}</strong> ({activeProfile?.callsign}). Bạn hiện có toàn quyền truy cập các hồ sơ thuộc phân loại <strong>Tần Số Ô Nhiễm</strong>.
+                </p>
+                {verificationRecord?.ownerReply && (
+                  <div className="p-2 bg-white dark:bg-[#070B19] border border-emerald-500/50 text-xs">
+                    <span className="font-tech text-[10px] font-bold text-emerald-700 dark:text-emerald-300 block">
+                      PHẢN HỒI TỪ CHỦ QUÁN:
+                    </span>
+                    <span>{verificationRecord.ownerReply}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 border-2 border-[var(--border)] font-pixel text-xs font-bold"
+                >
+                  ĐÓNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onEnterContaminated();
+                    onClose();
+                  }}
+                  className="px-4 py-2 bg-[#E11D48] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#BE123C] font-pixel text-xs font-bold"
+                >
+                  TRUY CẬP TẦN SỐ Ô NHIỄM →
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* State 4: Pending Review */}
+          {user && !isOwner && status === 'pending' && !isEditingPending && (
+            <div className="space-y-4">
+              <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border-2 border-[#002BFF] space-y-2.5">
+                <div className="flex items-center gap-2 font-pixel text-base font-bold text-[#002BFF] dark:text-[#60A5FA]">
+                  <Clock className="w-4 h-4" />
+                  <span>[⏳] ĐANG CHỜ CHỦ QUÁN XÉT DUYỆT</span>
+                </div>
+                <p className="text-xs text-[var(--text-main)] leading-relaxed">
+                  Ảnh minh chứng của bạn đã được chuyển thẳng vào <strong>Hòm Thư Chủ Quán</strong>. Ngay khi Chủ Quán bấm duyệt, phân khu <strong>Tần Số Ô Nhiễm</strong> sẽ tự động mở khóa cho tài khoản này.
+                </p>
+
+                {verificationRecord?.proofImageUrl && (
+                  <div className="border-2 border-[#070B19] bg-[#070B19] max-h-[200px] overflow-hidden flex items-center justify-center">
+                    <img
+                      src={verificationRecord.proofImageUrl}
+                      alt="Ảnh minh chứng bạn đã gửi"
+                      className="max-h-[200px] w-auto object-contain"
+                    />
+                  </div>
+                )}
+
+                {verificationRecord?.declaredBirthYear && (
+                  <div className="font-tech text-[11px] text-[var(--text-muted)]">
+                    Năm sinh khai báo:{' '}
+                    <strong className="text-[var(--text-main)]">
+                      {verificationRecord.declaredBirthYear}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleWithdraw}
+                  className="px-3 py-1.5 border border-[#E11D48] text-[#E11D48] hover:bg-[#E11D48] hover:text-white font-tech text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Thu hồi &amp; xóa ảnh</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsEditingPending(true)}
+                  className="px-3.5 py-1.5 bg-[#002BFF] text-white border-2 border-[#070B19] shadow-[2px_2px_0px_#070B19] font-pixel text-xs font-bold"
+                >
+                  Cập nhật ảnh minh chứng
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* State 5: Proof Upload / Resubmit Form */}
+          {showUploadForm && (
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              {status === 'rejected' && (
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border-2 border-[#E11D48] space-y-1">
+                  <div className="flex items-center gap-1.5 font-pixel text-xs font-bold text-[#E11D48]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>MINH CHỨNG TRƯỚC ĐÓ CHƯA ĐƯỢC DUYỆT</span>
+                  </div>
+                  <p className="text-xs text-[var(--text-main)]">
+                    {verificationRecord?.ownerReply ||
+                      'Chủ Quán yêu cầu gửi lại ảnh minh chứng rõ năm sinh hơn.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="p-3 bg-[var(--bg-sub)] border border-dashed border-[var(--border)] text-xs text-[var(--text-muted)] leading-relaxed space-y-1">
+                <div className="font-tech text-[10px] font-bold text-[var(--cobalt)]">
+                  ✦ HƯỚNG DẪN BẢO MẬT KHI GỬI MINH CHỨNG
+                </div>
+                <p>
+                  Hãy che mờ số định danh, ảnh mặt hoặc địa chỉ — chỉ cần thể hiện rõ <strong>năm sinh (đủ 18 tuổi)</strong>. Ảnh chỉ gửi riêng tư vào Hòm Thư Chủ Quán, tuyệt đối không công khai.
+                </p>
+              </div>
+
+              {/* Image Proof Uploader */}
+              <div>
+                <span className="block font-sans text-xs font-bold mb-1.5">
+                  Ảnh Minh Chứng Độ Tuổi (Bắt buộc · JPG / PNG / WebP) *
+                </span>
+                <button
+                  type="button"
+                  disabled={isUploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full py-2.5 px-3 border-2 border-dashed border-[#E11D48] text-[#E11D48] bg-[var(--bg-sub)] hover:bg-[#E11D48]/5 font-sans text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-60 transition-colors"
+                >
+                  {isUploading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Đang nén &amp; xử lý ảnh minh chứng...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-4 h-4" />
+                      <span>
+                        {proofImageUrl ? 'Chọn Ảnh Minh Chứng Khác Từ Máy' : 'Tải Ảnh Minh Chứng Từ Máy'}
+                      </span>
+                    </>
+                  )}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  id="age-proof-file-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={handleUploadProofFile}
+                  className="hidden"
+                />
+
+                {proofImageUrl && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <div className="relative border-2 border-[#070B19] bg-[#070B19] max-h-[210px] overflow-hidden flex items-center justify-center">
+                      <img
+                        src={proofImageUrl}
+                        alt="Xem trước ảnh minh chứng độ tuổi"
+                        className="max-h-[210px] w-auto object-contain"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-tech text-[var(--text-muted)]">
+                      <span>
+                        {uploadInfo || `Ảnh đã sẵn sàng (${estimateDataUrlKb(proofImageUrl)} KB)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProofImageUrl('');
+                          setUploadInfo(null);
+                        }}
+                        className="text-[#E11D48] font-bold hover:underline"
+                      >
+                        Gỡ ảnh
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label
+                    htmlFor="age-birth-year-input"
+                    className="block font-sans text-xs font-bold mb-1"
+                  >
+                    Năm Sinh (Tùy chọn)
+                  </label>
+                  <input
+                    id="age-birth-year-input"
+                    type="number"
+                    min={1920}
+                    max={2015}
+                    value={declaredBirthYear}
+                    onChange={(e) => setDeclaredBirthYear(e.target.value)}
+                    placeholder="VD: 2002"
+                    className="w-full px-2.5 py-2 font-tech text-xs bg-[var(--bg-sub)] border border-[var(--border)]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="age-note-input"
+                    className="block font-sans text-xs font-bold mb-1"
+                  >
+                    Ghi Chú Gửi Chủ Quán (Tùy chọn)
+                  </label>
+                  <input
+                    id="age-note-input"
+                    type="text"
+                    maxLength={300}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Ví dụ: Đã che thông tin cá nhân, chỉ để lộ năm sinh..."
+                    className="w-full px-2.5 py-2 text-xs bg-[var(--bg-sub)] border border-[var(--border)]"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-[var(--text-main)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={confirmedAdult}
+                  onChange={(e) => setConfirmedAdult(e.target.checked)}
+                  className="mt-0.5 accent-[#E11D48]"
+                />
+                <span>
+                  Tôi xác nhận bản thân đã đủ <strong>18 tuổi</strong>, ảnh minh chứng là trung thực và đồng ý gửi riêng cho Chủ Quán xét duyệt.
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-dashed border-[var(--border)]">
+                {isEditingPending && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingPending(false)}
+                    className="px-3 py-2 border border-[var(--border)] font-pixel text-xs font-bold"
+                  >
+                    QUAY LẠI
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSubmitting || isUploading}
+                  className="px-4 py-2 bg-[#E11D48] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#BE123C] disabled:opacity-50 font-pixel text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Inbox className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isSubmitting ? 'ĐANG GỬI...' : 'GỬI MINH CHỨNG VÀO HÒM THƯ CHỦ QUÁN'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {successMsg && (
+            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-600 text-xs text-emerald-700 dark:text-emerald-300">
+              {successMsg}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-2.5 bg-rose-50 dark:bg-rose-950/40 border border-[#E11D48] text-xs text-[#E11D48]">
+              {errorMsg}
+            </div>
+          )}
         </div>
       </div>
     </div>

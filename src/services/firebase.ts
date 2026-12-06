@@ -11,6 +11,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getCountFromServer,
   getDoc,
   getDocFromServer,
   getFirestore,
@@ -25,8 +26,30 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { Entity, EntityDraft, SiteConfig } from '../types';
-import { clampInt, sanitizeDisplayImageUrl, sanitizeHttpsUrl } from '../utils/archiveLogic';
+import type {
+  AgeVerificationRequest,
+  AgeVerificationSubmissionDraft,
+  Entity,
+  EntityComment,
+  EntityDraft,
+  EntityMode,
+  EntityStabilitySummary,
+  PasserbyProfile,
+  PasserbyProfileDraft,
+  SavedEntityRecord,
+  SiteConfig,
+} from '../types';
+import {
+  buildDefaultPasserbyProfile,
+  clampInt,
+  isContaminatedEntity,
+  isValidProofImageDataUrl,
+  normalizeCallsign,
+  sanitizeDisplayImageUrl,
+  sanitizeHttpsUrl,
+  validateAgeVerificationDraft,
+  validateCommentContent,
+} from '../utils/archiveLogic';
 
 export const OWNER_EMAIL = 'qtieu9473@gmail.com';
 
@@ -169,12 +192,21 @@ function timestampToIso(val: unknown): string {
   return new Date().toISOString();
 }
 
+export function getEntityCollectionName(mode?: EntityMode): 'entities' | 'contaminatedEntities' {
+  return isContaminatedEntity(mode) ? 'contaminatedEntities' : 'entities';
+}
+
 export function parseEntityDoc(raw: Record<string, unknown>): Entity {
   return {
     id: String(raw.id || '#SRPH-000'),
     name: String(raw.name || ''),
     jpSubtitle: typeof raw.jpSubtitle === 'string' ? raw.jpSubtitle : undefined,
-    mode: raw.mode === 'LIMINAL // OPW' ? 'LIMINAL // OPW' : 'VESSEL // 1:1',
+    mode:
+      raw.mode === 'CONTAMINATED // 18+'
+        ? 'CONTAMINATED // 18+'
+        : raw.mode === 'LIMINAL // OPW'
+          ? 'LIMINAL // OPW'
+          : 'VESSEL // 1:1',
     anomalyClass:
       raw.anomalyClass === 'Seraphic' || raw.anomalyClass === 'Euclid' || raw.anomalyClass === 'Safe'
         ? raw.anomalyClass
@@ -238,7 +270,12 @@ function buildSanitizedEntityFields(
   const payload: Record<string, unknown> = {
     id: safeId,
     name: clampStr(draft.name, 2, 120, 'Thực Thể Vô Danh'),
-    mode: draft.mode === 'LIMINAL // OPW' ? 'LIMINAL // OPW' : 'VESSEL // 1:1',
+    mode:
+      draft.mode === 'CONTAMINATED // 18+'
+        ? 'CONTAMINATED // 18+'
+        : draft.mode === 'LIMINAL // OPW'
+          ? 'LIMINAL // OPW'
+          : 'VESSEL // 1:1',
     anomalyClass:
       draft.anomalyClass === 'Seraphic' || draft.anomalyClass === 'Safe'
         ? draft.anomalyClass
@@ -397,6 +434,21 @@ export function subscribePublicArchive(
         customTags: Array.isArray(d.customTags) ? d.customTags.map(String) : [],
         guideDocUrl: sanitizeHttpsUrl(typeof d.guideDocUrl === 'string' ? d.guideDocUrl : undefined),
         aiStudioUrl: sanitizeHttpsUrl(typeof d.aiStudioUrl === 'string' ? d.aiStudioUrl : undefined),
+        blueScreenSkyImageUrl: sanitizeDisplayImageUrl(
+          typeof d.blueScreenSkyImageUrl === 'string' ? d.blueScreenSkyImageUrl : undefined
+        ),
+        blueScreenSkyPosX:
+          typeof d.blueScreenSkyPosX === 'number'
+            ? clampInt(d.blueScreenSkyPosX, 0, 100, 50)
+            : undefined,
+        blueScreenSkyPosY:
+          typeof d.blueScreenSkyPosY === 'number'
+            ? clampInt(d.blueScreenSkyPosY, 0, 100, 50)
+            : undefined,
+        blueScreenSkyScale:
+          typeof d.blueScreenSkyScale === 'number'
+            ? clampInt(d.blueScreenSkyScale, 100, 250, 100)
+            : undefined,
         gateDisplayImageUrl: sanitizeDisplayImageUrl(
           typeof d.gateDisplayImageUrl === 'string' ? d.gateDisplayImageUrl : undefined
         ),
@@ -419,6 +471,19 @@ export function subscribePublicArchive(
           typeof d.heroDisplayScale === 'number'
             ? clampInt(d.heroDisplayScale, 100, 250, 100)
             : undefined,
+        pageBgImageUrl: sanitizeDisplayImageUrl(
+          typeof d.pageBgImageUrl === 'string' ? d.pageBgImageUrl : undefined
+        ),
+        pageBgPosX:
+          typeof d.pageBgPosX === 'number' ? clampInt(d.pageBgPosX, 0, 100, 50) : undefined,
+        pageBgPosY:
+          typeof d.pageBgPosY === 'number' ? clampInt(d.pageBgPosY, 0, 100, 50) : undefined,
+        pageBgScale:
+          typeof d.pageBgScale === 'number' ? clampInt(d.pageBgScale, 100, 250, 100) : undefined,
+        pageBgOpacity:
+          typeof d.pageBgOpacity === 'number' ? clampInt(d.pageBgOpacity, 10, 100, 55) : undefined,
+        pageBgBlur:
+          typeof d.pageBgBlur === 'number' ? clampInt(d.pageBgBlur, 0, 16, 0) : undefined,
       });
     },
     (error) => {
@@ -432,11 +497,44 @@ export function subscribePublicArchive(
   };
 }
 
+export function subscribeContaminatedArchive(
+  enabled: boolean,
+  onEntities: (entities: Entity[]) => void
+): () => void {
+  if (!enabled) {
+    onEntities([]);
+    return () => {};
+  }
+
+  const colPath = 'contaminatedEntities';
+  const q = query(
+    collection(db, colPath),
+    where('isPublished', '==', true),
+    limit(50)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        parseEntityDoc(d.data() as Record<string, unknown>)
+      );
+      list.sort((a, b) => b.id.localeCompare(a.id));
+      onEntities(list);
+    },
+    (error) => {
+      console.error('Contaminated archive snapshot error:', colPath, error);
+      onEntities([]);
+    }
+  );
+}
+
 export async function saveEntityToCloud(
   displayId: string,
   draft: EntityDraft,
   coordinates: string,
-  isExistingUpdate: boolean
+  isExistingUpdate: boolean,
+  previousMode?: EntityMode
 ): Promise<void> {
   const user = auth.currentUser;
   if (!isVerifiedOwnerUser(user) || !user) {
@@ -444,9 +542,27 @@ export async function saveEntityToCloud(
   }
 
   const docId = toFirestoreEntityDocId(displayId);
-  const path = `entities/${docId}`;
-  const docRef = doc(db, 'entities', docId);
+  const targetCollection = getEntityCollectionName(draft.mode);
+  const prevCollection = previousMode
+    ? getEntityCollectionName(previousMode)
+    : targetCollection;
+  const path = `${targetCollection}/${docId}`;
+  const docRef = doc(db, targetCollection, docId);
+
   try {
+    const movedCollection = isExistingUpdate && prevCollection !== targetCollection;
+    if (movedCollection) {
+      const createFields = buildSanitizedEntityFields(displayId, draft, coordinates, false);
+      await setDoc(docRef, {
+        ...createFields,
+        ownerId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await deleteDoc(doc(db, prevCollection, docId));
+      return;
+    }
+
     const existingSnap = isExistingUpdate ? await getDoc(docRef) : null;
     if (existingSnap && existingSnap.exists()) {
       const updateFields = buildSanitizedEntityFields(displayId, draft, coordinates, true);
@@ -474,15 +590,19 @@ export async function saveEntityToCloud(
   }
 }
 
-export async function deleteEntityFromCloud(displayId: string): Promise<void> {
+export async function deleteEntityFromCloud(
+  displayId: string,
+  mode?: EntityMode
+): Promise<void> {
   const user = auth.currentUser;
   if (!isVerifiedOwnerUser(user)) {
     throw new Error('Chỉ Chủ Sở Hữu mới có quyền xóa nhân vật.');
   }
   const docId = toFirestoreEntityDocId(displayId);
-  const path = `entities/${docId}`;
+  const colName = getEntityCollectionName(mode);
+  const path = `${colName}/${docId}`;
   try {
-    await deleteDoc(doc(db, 'entities', docId));
+    await deleteDoc(doc(db, colName, docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -554,8 +674,14 @@ export async function saveSiteConfigToCloud(config: SiteConfig): Promise<void> {
 
   const cleanGuideDocUrl = sanitizeHttpsUrl(config.guideDocUrl);
   const cleanAiStudioUrl = sanitizeHttpsUrl(config.aiStudioUrl);
+  const cleanSkyImg = sanitizeDisplayImageUrl(config.blueScreenSkyImageUrl);
   const cleanGateImg = sanitizeDisplayImageUrl(config.gateDisplayImageUrl);
   const cleanHeroImg = sanitizeDisplayImageUrl(config.heroDisplayImageUrl);
+  const cleanPageBgImg = sanitizeDisplayImageUrl(config.pageBgImageUrl);
+
+  const skyPosX = clampInt(config.blueScreenSkyPosX, 0, 100, 50);
+  const skyPosY = clampInt(config.blueScreenSkyPosY, 0, 100, 50);
+  const skyScale = clampInt(config.blueScreenSkyScale, 100, 250, 100);
 
   const gatePosX = clampInt(config.gateDisplayPosX, 0, 100, 50);
   const gatePosY = clampInt(config.gateDisplayPosY, 0, 100, 50);
@@ -565,10 +691,20 @@ export async function saveSiteConfigToCloud(config: SiteConfig): Promise<void> {
   const heroPosY = clampInt(config.heroDisplayPosY, 0, 100, 50);
   const heroScale = clampInt(config.heroDisplayScale, 100, 250, 100);
 
+  const pageBgPosX = clampInt(config.pageBgPosX, 0, 100, 50);
+  const pageBgPosY = clampInt(config.pageBgPosY, 0, 100, 50);
+  const pageBgScale = clampInt(config.pageBgScale, 100, 250, 100);
+  const pageBgOpacity = clampInt(config.pageBgOpacity, 10, 100, 55);
+  const pageBgBlur = clampInt(config.pageBgBlur, 0, 16, 0);
+
   const createSanitized: Record<string, unknown> = {
     ...sanitized,
     ...(cleanGuideDocUrl ? { guideDocUrl: cleanGuideDocUrl } : {}),
     ...(cleanAiStudioUrl ? { aiStudioUrl: cleanAiStudioUrl } : {}),
+    ...(cleanSkyImg ? { blueScreenSkyImageUrl: cleanSkyImg } : {}),
+    blueScreenSkyPosX: skyPosX,
+    blueScreenSkyPosY: skyPosY,
+    blueScreenSkyScale: skyScale,
     ...(cleanGateImg ? { gateDisplayImageUrl: cleanGateImg } : {}),
     gateDisplayPosX: gatePosX,
     gateDisplayPosY: gatePosY,
@@ -577,12 +713,22 @@ export async function saveSiteConfigToCloud(config: SiteConfig): Promise<void> {
     heroDisplayPosX: heroPosX,
     heroDisplayPosY: heroPosY,
     heroDisplayScale: heroScale,
+    ...(cleanPageBgImg ? { pageBgImageUrl: cleanPageBgImg } : {}),
+    pageBgPosX,
+    pageBgPosY,
+    pageBgScale,
+    pageBgOpacity,
+    pageBgBlur,
   };
 
   const updateSanitized: Record<string, unknown> = {
     ...sanitized,
     guideDocUrl: cleanGuideDocUrl ?? deleteField(),
     aiStudioUrl: cleanAiStudioUrl ?? deleteField(),
+    blueScreenSkyImageUrl: cleanSkyImg ?? deleteField(),
+    blueScreenSkyPosX: skyPosX,
+    blueScreenSkyPosY: skyPosY,
+    blueScreenSkyScale: skyScale,
     gateDisplayImageUrl: cleanGateImg ?? deleteField(),
     gateDisplayPosX: gatePosX,
     gateDisplayPosY: gatePosY,
@@ -591,6 +737,12 @@ export async function saveSiteConfigToCloud(config: SiteConfig): Promise<void> {
     heroDisplayPosX: heroPosX,
     heroDisplayPosY: heroPosY,
     heroDisplayScale: heroScale,
+    pageBgImageUrl: cleanPageBgImg ?? deleteField(),
+    pageBgPosX,
+    pageBgPosY,
+    pageBgScale,
+    pageBgOpacity,
+    pageBgBlur,
   };
 
   try {
@@ -629,7 +781,8 @@ export async function syncEntityTagUpdatesToCloud(affectedEntities: Entity[]): P
 
     for (const ent of affectedEntities) {
       const docId = toFirestoreEntityDocId(ent.id);
-      const ref = doc(db, 'entities', docId);
+      const colName = getEntityCollectionName(ent.mode);
+      const ref = doc(db, colName, docId);
       const snap = await getDoc(ref);
       if (!snap.exists()) continue;
 
@@ -706,5 +859,668 @@ export async function seedInitialArchiveToCloud(
     await saveSiteConfigToCloud(defaultConfig);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, batchPath);
+  }
+}
+
+// ============================================================================
+// Passerby Profile & Frequency Stabilization (Like · Save · Comment) Services
+// ============================================================================
+
+export async function signInWithGooglePasserby(): Promise<{ user: User; isOwner: boolean }> {
+  return signInWithGoogleOwner();
+}
+
+export function subscribePasserbyProfile(
+  user: User,
+  onProfile: (profile: PasserbyProfile) => void
+): () => void {
+  const path = `passerbyProfiles/${user.uid}`;
+  const fallbackProfile = buildDefaultPasserbyProfile(user.uid, user.displayName, user.photoURL);
+  const docRef = doc(db, 'passerbyProfiles', user.uid);
+
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onProfile(fallbackProfile);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      onProfile({
+        uid: user.uid,
+        displayName:
+          typeof d.displayName === 'string' && d.displayName.trim().length >= 2
+            ? d.displayName.trim().slice(0, 50)
+            : fallbackProfile.displayName,
+        callsign:
+          typeof d.callsign === 'string' && /^@[a-zA-Z0-9_-]{1,31}$/.test(d.callsign)
+            ? d.callsign
+            : fallbackProfile.callsign,
+        title: typeof d.title === 'string' && d.title.trim() ? d.title.trim().slice(0, 60) : undefined,
+        bio: typeof d.bio === 'string' && d.bio.trim() ? d.bio.trim().slice(0, 240) : undefined,
+        avatarUrl: sanitizeDisplayImageUrl(typeof d.avatarUrl === 'string' ? d.avatarUrl : undefined),
+        favoriteFrequency:
+          typeof d.favoriteFrequency === 'string' && d.favoriteFrequency.trim()
+            ? d.favoriteFrequency.trim().slice(0, 40)
+            : undefined,
+        createdAt: d.createdAt ? timestampToIso(d.createdAt) : undefined,
+        updatedAt: d.updatedAt ? timestampToIso(d.updatedAt) : undefined,
+      });
+    },
+    (error) => {
+      console.error('Passerby profile snapshot error:', path, error);
+      onProfile(fallbackProfile);
+    }
+  );
+}
+
+export async function savePasserbyProfileToCloud(
+  draft: PasserbyProfileDraft
+): Promise<PasserbyProfile> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập bằng tài khoản Google đã xác thực để lưu hồ sơ Người Sang Đường.');
+  }
+
+  const path = `passerbyProfiles/${user.uid}`;
+  const docRef = doc(db, 'passerbyProfiles', user.uid);
+
+  const safeDisplayName = clampStr(draft.displayName, 2, 50, 'Người Sang Đường');
+  const safeCallsign = normalizeCallsign(draft.callsign, `passerby_${user.uid.slice(0, 4)}`);
+  const safeTitle = draft.title?.trim().slice(0, 60) || '';
+  const safeBio = draft.bio?.trim().slice(0, 240) || '';
+  const safeFreq = draft.favoriteFrequency?.trim().slice(0, 40) || '';
+  const safeAvatar = sanitizeDisplayImageUrl(draft.avatarUrl);
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      await updateDoc(docRef, {
+        displayName: safeDisplayName,
+        callsign: safeCallsign,
+        title: safeTitle ? safeTitle : deleteField(),
+        bio: safeBio ? safeBio : deleteField(),
+        avatarUrl: safeAvatar ? safeAvatar : deleteField(),
+        favoriteFrequency: safeFreq ? safeFreq : deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        uid: user.uid,
+        displayName: safeDisplayName,
+        callsign: safeCallsign,
+        ...(safeTitle ? { title: safeTitle } : {}),
+        ...(safeBio ? { bio: safeBio } : {}),
+        ...(safeAvatar ? { avatarUrl: safeAvatar } : {}),
+        ...(safeFreq ? { favoriteFrequency: safeFreq } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      uid: user.uid,
+      displayName: safeDisplayName,
+      callsign: safeCallsign,
+      ...(safeTitle ? { title: safeTitle } : {}),
+      ...(safeBio ? { bio: safeBio } : {}),
+      ...(safeAvatar ? { avatarUrl: safeAvatar } : {}),
+      ...(safeFreq ? { favoriteFrequency: safeFreq } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeSavedEntities(
+  uid: string,
+  onSaved: (records: SavedEntityRecord[]) => void
+): () => void {
+  const path = `passerbyProfiles/${uid}/savedEntities`;
+  const q = query(
+    collection(db, 'passerbyProfiles', uid, 'savedEntities'),
+    where('userId', '==', uid),
+    limit(60)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: SavedEntityRecord[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          userId: String(raw.userId || uid),
+          entityDocId: String(raw.entityDocId || d.id),
+          entityDisplayId: String(raw.entityDisplayId || `#${d.id}`),
+          entityName: String(raw.entityName || 'Thực Thể'),
+          createdAt: timestampToIso(raw.createdAt),
+        };
+      });
+      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onSaved(list);
+    },
+    (error) => {
+      console.error('Saved entities snapshot error:', path, error);
+      onSaved([]);
+    }
+  );
+}
+
+export async function toggleSaveEntityInCloud(
+  entity: Entity,
+  currentlySaved: boolean
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập Google để lưu hồ sơ nhân vật.');
+  }
+
+  const entityDocId = toFirestoreEntityDocId(entity.id);
+  const path = `passerbyProfiles/${user.uid}/savedEntities/${entityDocId}`;
+  const docRef = doc(db, 'passerbyProfiles', user.uid, 'savedEntities', entityDocId);
+
+  try {
+    if (currentlySaved) {
+      await deleteDoc(docRef);
+      return false;
+    }
+
+    const safeDisplayId = /^#[A-Z0-9-]+$/.test(entity.id.toUpperCase())
+      ? entity.id.toUpperCase().slice(0, 24)
+      : `#${entityDocId.toUpperCase().slice(0, 23)}`;
+
+    await setDoc(docRef, {
+      userId: user.uid,
+      entityDocId,
+      entityDisplayId: safeDisplayId,
+      entityName: clampStr(entity.name, 2, 120, 'Thực Thể Lưu Trữ'),
+      createdAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      currentlySaved ? OperationType.DELETE : OperationType.CREATE,
+      path
+    );
+  }
+}
+
+export async function fetchEntityLikeCount(
+  entityDisplayId: string,
+  mode?: EntityMode
+): Promise<number> {
+  const entityDocId = toFirestoreEntityDocId(entityDisplayId);
+  const colName = getEntityCollectionName(mode);
+  try {
+    const q = query(
+      collection(db, colName, entityDocId, 'likes'),
+      where('entityId', '==', entityDocId)
+    );
+    const snap = await getCountFromServer(q);
+    return snap.data().count;
+  } catch {
+    return 0;
+  }
+}
+
+export async function fetchEntityStabilitySummaries(
+  entities: Entity[],
+  uid: string | null
+): Promise<Record<string, EntityStabilitySummary>> {
+  const results: Record<string, EntityStabilitySummary> = {};
+  if (entities.length === 0) return results;
+
+  await Promise.all(
+    entities.map(async (entity) => {
+      const key = entity.id.toUpperCase();
+      const entityDocId = toFirestoreEntityDocId(entity.id);
+      const colName = getEntityCollectionName(entity.mode);
+
+      const [likeCount, hasLiked] = await Promise.all([
+        fetchEntityLikeCount(entity.id, entity.mode),
+        uid
+          ? getDoc(doc(db, colName, entityDocId, 'likes', uid))
+              .then((snap) => snap.exists())
+              .catch(() => false)
+          : Promise.resolve(false),
+      ]);
+
+      results[key] = {
+        likeCount: hasLiked ? Math.max(1, likeCount) : likeCount,
+        hasLiked,
+      };
+    })
+  );
+
+  return results;
+}
+
+export function subscribeEntityEngagement(
+  entityDisplayId: string,
+  uid: string | null,
+  callbacks: {
+    onLikeCount: (count: number) => void;
+    onUserLiked: (liked: boolean) => void;
+    onComments: (comments: EntityComment[]) => void;
+  },
+  mode?: EntityMode
+): () => void {
+  const entityDocId = toFirestoreEntityDocId(entityDisplayId);
+  const colName = getEntityCollectionName(mode);
+  let active = true;
+
+  void fetchEntityLikeCount(entityDisplayId, mode).then((cnt) => {
+    if (active) callbacks.onLikeCount(cnt);
+  });
+
+  let unsubUserLike = () => {};
+  if (uid) {
+    const likeRef = doc(db, colName, entityDocId, 'likes', uid);
+    unsubUserLike = onSnapshot(
+      likeRef,
+      (snap) => {
+        if (active) callbacks.onUserLiked(snap.exists());
+      },
+      (error) => {
+        console.error('Entity like snapshot error:', `${colName}/${entityDocId}/likes/${uid}`, error);
+        if (active) callbacks.onUserLiked(false);
+      }
+    );
+  } else {
+    callbacks.onUserLiked(false);
+  }
+
+  const commentsQuery = query(
+    collection(db, colName, entityDocId, 'comments'),
+    where('entityId', '==', entityDocId),
+    limit(60)
+  );
+  const unsubComments = onSnapshot(
+    commentsQuery,
+    (snapshot) => {
+      if (!active) return;
+      const list: EntityComment[] = snapshot.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          entityId: String(raw.entityId || entityDocId),
+          userId: String(raw.userId || ''),
+          authorName: String(raw.authorName || 'Người Sang Đường'),
+          authorCallsign:
+            typeof raw.authorCallsign === 'string' ? raw.authorCallsign : undefined,
+          authorTitle: typeof raw.authorTitle === 'string' ? raw.authorTitle : undefined,
+          authorAvatarUrl: sanitizeDisplayImageUrl(
+            typeof raw.authorAvatarUrl === 'string' ? raw.authorAvatarUrl : undefined
+          ),
+          isOwnerAuthor: raw.isOwnerAuthor === true,
+          content: String(raw.content || ''),
+          createdAt: timestampToIso(raw.createdAt),
+          updatedAt: raw.updatedAt ? timestampToIso(raw.updatedAt) : undefined,
+        };
+      });
+      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      callbacks.onComments(list);
+    },
+    (error) => {
+      console.error('Entity comments snapshot error:', `${colName}/${entityDocId}/comments`, error);
+      if (active) callbacks.onComments([]);
+    }
+  );
+
+  return () => {
+    active = false;
+    unsubUserLike();
+    unsubComments();
+  };
+}
+
+export async function toggleEntityLikeInCloud(
+  entityDisplayId: string,
+  currentlyLiked: boolean,
+  mode?: EntityMode
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập Google để bấm thích (cộng hưởng) nhân vật.');
+  }
+
+  const entityDocId = toFirestoreEntityDocId(entityDisplayId);
+  const colName = getEntityCollectionName(mode);
+  const path = `${colName}/${entityDocId}/likes/${user.uid}`;
+  const docRef = doc(db, colName, entityDocId, 'likes', user.uid);
+
+  try {
+    if (currentlyLiked) {
+      await deleteDoc(docRef);
+      return false;
+    }
+    await setDoc(docRef, {
+      entityId: entityDocId,
+      userId: user.uid,
+      createdAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      currentlyLiked ? OperationType.DELETE : OperationType.CREATE,
+      path
+    );
+  }
+}
+
+export async function addEntityCommentToCloud(
+  entityDisplayId: string,
+  rawContent: string,
+  profile: PasserbyProfile,
+  isOwner: boolean,
+  mode?: EntityMode
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập Google để gửi bình luận vào hồ sơ nhân vật.');
+  }
+
+  const check = validateCommentContent(rawContent);
+  if (!check.valid) {
+    throw new Error(check.error || 'Nội dung bình luận không hợp lệ.');
+  }
+
+  const entityDocId = toFirestoreEntityDocId(entityDisplayId);
+  const colName = getEntityCollectionName(mode);
+  const commentId = `cmt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `${colName}/${entityDocId}/comments/${commentId}`;
+  const docRef = doc(db, colName, entityDocId, 'comments', commentId);
+
+  const safeAuthorName = clampStr(profile.displayName, 2, 50, 'Người Sang Đường');
+  const safeCallsign = normalizeCallsign(profile.callsign, `passerby_${user.uid.slice(0, 4)}`);
+  const safeTitle = profile.title?.trim().slice(0, 60) || '';
+  const safeAvatar = sanitizeDisplayImageUrl(profile.avatarUrl);
+
+  try {
+    await setDoc(docRef, {
+      entityId: entityDocId,
+      userId: user.uid,
+      authorName: safeAuthorName,
+      authorCallsign: safeCallsign,
+      ...(safeTitle ? { authorTitle: safeTitle } : {}),
+      ...(safeAvatar ? { authorAvatarUrl: safeAvatar } : {}),
+      isOwnerAuthor: Boolean(isOwner && isVerifiedOwnerUser(user)),
+      content: check.trimmed,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteEntityCommentFromCloud(
+  entityDisplayId: string,
+  commentId: string,
+  mode?: EntityMode
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập để xóa bình luận.');
+  }
+
+  const entityDocId = toFirestoreEntityDocId(entityDisplayId);
+  const colName = getEntityCollectionName(mode);
+  const path = `${colName}/${entityDocId}/comments/${commentId}`;
+  try {
+    await deleteDoc(doc(db, colName, entityDocId, 'comments', commentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// Age Verification & Owner Inbox Services (/ageVerifications/{userId})
+// ============================================================================
+
+function parseAgeVerificationDoc(
+  raw: Record<string, unknown>,
+  fallbackUid: string
+): AgeVerificationRequest {
+  const status =
+    raw.status === 'approved' || raw.status === 'rejected' ? raw.status : 'pending';
+  const proofUrl =
+    typeof raw.proofImageUrl === 'string' && isValidProofImageDataUrl(raw.proofImageUrl)
+      ? raw.proofImageUrl
+      : undefined;
+  return {
+    userId: typeof raw.userId === 'string' && raw.userId ? raw.userId : fallbackUid,
+    requesterName:
+      typeof raw.requesterName === 'string' && raw.requesterName.trim()
+        ? raw.requesterName.trim().slice(0, 50)
+        : 'Người Sang Đường',
+    requesterCallsign:
+      typeof raw.requesterCallsign === 'string' &&
+      /^@[a-zA-Z0-9_-]{1,31}$/.test(raw.requesterCallsign)
+        ? raw.requesterCallsign
+        : '@passerby',
+    declaredBirthYear:
+      typeof raw.declaredBirthYear === 'number' &&
+      Number.isInteger(raw.declaredBirthYear) &&
+      raw.declaredBirthYear >= 1920 &&
+      raw.declaredBirthYear <= 2015
+        ? raw.declaredBirthYear
+        : undefined,
+    note: typeof raw.note === 'string' && raw.note.trim() ? raw.note.trim().slice(0, 300) : undefined,
+    proofImageUrl: proofUrl,
+    status,
+    ownerReply:
+      typeof raw.ownerReply === 'string' && raw.ownerReply.trim()
+        ? raw.ownerReply.trim().slice(0, 300)
+        : undefined,
+    reviewedBy: typeof raw.reviewedBy === 'string' ? raw.reviewedBy : undefined,
+    reviewedAt: raw.reviewedAt ? timestampToIso(raw.reviewedAt) : undefined,
+    submittedAt: timestampToIso(raw.submittedAt),
+    createdAt: timestampToIso(raw.createdAt),
+    updatedAt: timestampToIso(raw.updatedAt),
+  };
+}
+
+export function subscribeUserAgeVerification(
+  uid: string,
+  onRecord: (record: AgeVerificationRequest | null) => void
+): () => void {
+  const path = `ageVerifications/${uid}`;
+  const docRef = doc(db, 'ageVerifications', uid);
+
+  return onSnapshot(
+    docRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onRecord(null);
+        return;
+      }
+      onRecord(parseAgeVerificationDoc(snap.data() as Record<string, unknown>, uid));
+    },
+    (error) => {
+      console.error('Age verification snapshot error:', path, error);
+      onRecord(null);
+    }
+  );
+}
+
+export async function submitAgeVerificationProof(
+  draft: AgeVerificationSubmissionDraft
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập bằng tài khoản Google để gửi minh chứng xác minh độ tuổi.');
+  }
+
+  const check = validateAgeVerificationDraft(draft);
+  if (!check.valid) {
+    const firstError = Object.values(check.errors)[0] || 'Dữ liệu minh chứng không hợp lệ.';
+    throw new Error(firstError);
+  }
+
+  const path = `ageVerifications/${user.uid}`;
+  const docRef = doc(db, 'ageVerifications', user.uid);
+  const safeName = clampStr(draft.requesterName, 2, 50, 'Người Sang Đường');
+  const safeCallsign = normalizeCallsign(
+    draft.requesterCallsign,
+    `passerby_${user.uid.slice(0, 4)}`
+  );
+  const safeNote = draft.note?.trim().slice(0, 300) || '';
+  const safeProof = draft.proofImageUrl.trim();
+
+  try {
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      if (snap.data().status === 'approved') {
+        throw new Error('Tài khoản của bạn đã được Chủ Quán duyệt xác minh độ tuổi.');
+      }
+      await updateDoc(docRef, {
+        requesterName: safeName,
+        requesterCallsign: safeCallsign,
+        declaredBirthYear: check.parsedBirthYear ?? deleteField(),
+        note: safeNote ? safeNote : deleteField(),
+        proofImageUrl: safeProof,
+        status: 'pending',
+        ownerReply: deleteField(),
+        reviewedBy: deleteField(),
+        reviewedAt: deleteField(),
+        submittedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        userId: user.uid,
+        requesterName: safeName,
+        requesterCallsign: safeCallsign,
+        ...(check.parsedBirthYear !== undefined
+          ? { declaredBirthYear: check.parsedBirthYear }
+          : {}),
+        ...(safeNote ? { note: safeNote } : {}),
+        proofImageUrl: safeProof,
+        status: 'pending',
+        submittedAt: serverTimestamp(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function withdrawAgeVerificationRequest(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Vui lòng đăng nhập để thu hồi yêu cầu xác minh.');
+  }
+  const path = `ageVerifications/${user.uid}`;
+  try {
+    await deleteDoc(doc(db, 'ageVerifications', user.uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeOwnerAgeVerifications(
+  onList: (items: AgeVerificationRequest[]) => void
+): () => void {
+  const colPath = 'ageVerifications';
+  const q = query(
+    collection(db, colPath),
+    limit(60)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) =>
+        parseAgeVerificationDoc(d.data() as Record<string, unknown>, d.id)
+      );
+      const rank: Record<AgeVerificationRequest['status'], number> = {
+        pending: 0,
+        rejected: 1,
+        approved: 2,
+      };
+      items.sort((a, b) => {
+        if (rank[a.status] !== rank[b.status]) {
+          return rank[a.status] - rank[b.status];
+        }
+        return b.submittedAt.localeCompare(a.submittedAt);
+      });
+      onList(items);
+    },
+    (error) => {
+      console.error('Owner age verification inbox snapshot error:', colPath, error);
+      onList([]);
+    }
+  );
+}
+
+export async function reviewAgeVerificationInCloud(
+  targetUserId: string,
+  decision: 'approved' | 'rejected' | 'pending',
+  ownerReply?: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedOwnerUser(user) || !user) {
+    throw new Error('Chỉ Chủ Quán mới có quyền duyệt hoặc thu hồi xác minh độ tuổi.');
+  }
+
+  const path = `ageVerifications/${targetUserId}`;
+  const docRef = doc(db, 'ageVerifications', targetUserId);
+  const cleanReply = ownerReply?.trim().slice(0, 300) || '';
+
+  try {
+    await updateDoc(docRef, {
+      status: decision,
+      ownerReply: cleanReply ? cleanReply : deleteField(),
+      reviewedBy: user.uid,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function redactAgeVerificationProofInCloud(
+  targetUserId: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedOwnerUser(user) || !user) {
+    throw new Error('Chỉ Chủ Quán mới có quyền xóa ảnh minh chứng.');
+  }
+
+  const path = `ageVerifications/${targetUserId}`;
+  const docRef = doc(db, 'ageVerifications', targetUserId);
+
+  try {
+    await updateDoc(docRef, {
+      proofImageUrl: deleteField(),
+      reviewedBy: user.uid,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAgeVerificationInCloud(
+  targetUserId: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!isVerifiedOwnerUser(user) || !user) {
+    throw new Error('Chỉ Chủ Quán mới có quyền xóa thư xác minh.');
+  }
+
+  const path = `ageVerifications/${targetUserId}`;
+  try {
+    await deleteDoc(doc(db, 'ageVerifications', targetUserId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

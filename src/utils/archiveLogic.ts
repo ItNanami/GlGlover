@@ -1,10 +1,18 @@
 import type {
+  AgeVerificationStatus,
+  AgeVerificationSubmissionDraft,
   AnomalyClass,
   Entity,
   EntityDraft,
   EntityMode,
   FilterCriteria,
+  FrequencyStabilityMetric,
+  FrequencyStabilityTier,
+  PasserbyProfile,
+  PasserbyProfileDraft,
   SiteConfig,
+  StabilizationState,
+  StabilizationStepKey,
 } from '../types';
 
 export const DEFAULT_PRESET_TAGS: string[] = [
@@ -48,19 +56,32 @@ export const TWILIGHT_BROADCAST_EVENTS: string[] = [
 ];
 
 export function formatModeLabel(mode: EntityMode): string {
+  if (mode === 'CONTAMINATED // 18+') {
+    return 'Tần Số Ô Nhiễm · Cấm Khu 18+';
+  }
   return mode === 'LIMINAL // OPW'
     ? 'Vùng Nhiễu Sóng · Mộng Cảnh Mở'
     : 'Tần Số Đơn · Dư Ảnh';
 }
 
 export function formatModeShortBadge(mode: EntityMode): string {
+  if (mode === 'CONTAMINATED // 18+') return 'TẦN SỐ Ô NHIỄM';
   return mode === 'LIMINAL // OPW' ? 'VÙNG NHIỄU SÓNG' : 'TẦN SỐ ĐƠN';
 }
 
 export function formatModeSubLabel(mode: EntityMode): string {
+  if (mode === 'CONTAMINATED // 18+') {
+    return 'CONTAMINATED // 汚染波長';
+  }
   return mode === 'LIMINAL // OPW'
     ? 'GLITCH REALM // 異常領域'
     : 'SOLO ECHO // 単一波長';
+}
+
+export function isContaminatedEntity(target: Entity | EntityMode | null | undefined): boolean {
+  if (!target) return false;
+  if (typeof target === 'string') return target === 'CONTAMINATED // 18+';
+  return target.mode === 'CONTAMINATED // 18+';
 }
 
 export function formatAnomalyLabel(anomaly: AnomalyClass): string {
@@ -268,12 +289,20 @@ export function deleteTagAcrossArchive(
 }
 
 export function filterEntities(entities: Entity[], criteria: FilterCriteria): Entity[] {
-  const { modeTab, anomalyFilter, searchQuery, selectedTags } = criteria;
+  const { modeTab, anomalyFilter, searchQuery, selectedTags, savedDisplayIds } = criteria;
   const query = searchQuery.trim().toLowerCase();
   const normalizedSelected = selectedTags.map((t) => t.toLowerCase());
+  const savedSet =
+    modeTab === 'SAVED'
+      ? new Set((savedDisplayIds || []).map((id) => id.toUpperCase()))
+      : null;
 
   return entities.filter((entity) => {
-    if (modeTab !== 'ALL' && entity.mode !== modeTab) {
+    if (modeTab === 'SAVED') {
+      if (!savedSet || !savedSet.has(entity.id.toUpperCase())) {
+        return false;
+      }
+    } else if (modeTab !== 'ALL' && entity.mode !== modeTab) {
       return false;
     }
 
@@ -336,10 +365,40 @@ export const DEFAULT_DISPLAY_SETTINGS = {
   fit: 'cover' as const,
 };
 
+export const DEFAULT_PAGE_BG_SETTINGS = {
+  posX: 50,
+  posY: 50,
+  scale: 100,
+  opacity: 55,
+  blur: 0,
+};
+
 export function clampInt(val: unknown, min: number, max: number, fallback: number): number {
   const num = typeof val === 'number' ? val : Number(val);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+export function normalizePageBgSettings(raw?: {
+  posX?: unknown;
+  posY?: unknown;
+  scale?: unknown;
+  opacity?: unknown;
+  blur?: unknown;
+}): {
+  posX: number;
+  posY: number;
+  scale: number;
+  opacity: number;
+  blur: number;
+} {
+  return {
+    posX: clampInt(raw?.posX, 0, 100, DEFAULT_PAGE_BG_SETTINGS.posX),
+    posY: clampInt(raw?.posY, 0, 100, DEFAULT_PAGE_BG_SETTINGS.posY),
+    scale: clampInt(raw?.scale, 100, 250, DEFAULT_PAGE_BG_SETTINGS.scale),
+    opacity: clampInt(raw?.opacity, 10, 100, DEFAULT_PAGE_BG_SETTINGS.opacity),
+    blur: clampInt(raw?.blur, 0, 16, DEFAULT_PAGE_BG_SETTINGS.blur),
+  };
 }
 
 export function normalizeDisplaySettings(raw?: {
@@ -449,6 +508,10 @@ export function validateSiteLinks(config: Partial<SiteConfig>): {
     errors.aiStudioUrl =
       'Đường dẫn Google AI Studio phải bắt đầu bằng https:// (không chứa khoảng trắng, tối đa 2048 ký tự).';
   }
+  if (!isValidOptionalDisplayUrl(config.blueScreenSkyImageUrl)) {
+    errors.blueScreenSkyImageUrl =
+      'Ảnh hiển thị Blue Screen Sky phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy (JPG/PNG/WebP/GIF đã nén).';
+  }
   if (!isValidOptionalDisplayUrl(config.gateDisplayImageUrl)) {
     errors.gateDisplayImageUrl =
       'Ảnh hiển thị Cổng Vào phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy (JPG/PNG/WebP/GIF đã nén).';
@@ -456,6 +519,10 @@ export function validateSiteLinks(config: Partial<SiteConfig>): {
   if (!isValidOptionalDisplayUrl(config.heroDisplayImageUrl)) {
     errors.heroDisplayImageUrl =
       'Ảnh hiển thị Đại Sảnh phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy (JPG/PNG/WebP/GIF đã nén).';
+  }
+  if (!isValidOptionalDisplayUrl(config.pageBgImageUrl)) {
+    errors.pageBgImageUrl =
+      'Ảnh nền toàn trang phải là link https://, ảnh từ Kho Tranh Mẫu, hoặc ảnh tải từ máy (JPG/PNG/WebP/GIF đã nén).';
   }
   return {
     valid: Object.keys(errors).length === 0,
@@ -524,4 +591,318 @@ export function validateEntityDraft(draft: Partial<EntityDraft>): {
     valid: Object.keys(errors).length === 0,
     errors,
   };
+}
+
+// ============================================================================
+// Passerby Profile & Frequency Stabilization Pure Logic
+// ============================================================================
+
+export const DEFAULT_PASSERBY_TITLES: string[] = [
+  'Người Sang Đường 04:44',
+  'Kẻ Nghe Loa Cột Điện',
+  'Khách Đợi Tàu Trạm 0',
+  'Nhân Chứng Lục Dực',
+];
+
+export function normalizeCallsign(raw: string, fallbackSeed = 'passerby'): string {
+  const withoutAt = raw.trim().replace(/^@+/, '');
+  const ascii = withoutAt
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/\s+/g, '_')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .toLowerCase()
+    .slice(0, 31);
+
+  if (ascii.length >= 1) {
+    return `@${ascii}`;
+  }
+
+  const fallbackClean = fallbackSeed
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .toLowerCase()
+    .slice(0, 16);
+  return `@${fallbackClean || 'passerby'}`;
+}
+
+export function buildDefaultPasserbyProfile(
+  uid: string,
+  googleDisplayName?: string | null,
+  googlePhotoUrl?: string | null
+): PasserbyProfile {
+  const shortCode = uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || '0444';
+  const rawName = (googleDisplayName || '').trim();
+  const displayName =
+    rawName.length >= 2 ? rawName.slice(0, 50) : `Người Sang Đường #${shortCode}`;
+  const callsign = normalizeCallsign(rawName || `passerby_${shortCode}`, `passerby_${shortCode}`);
+  const safeAvatar = sanitizeDisplayImageUrl(googlePhotoUrl || undefined);
+
+  return {
+    uid,
+    displayName,
+    callsign,
+    title: DEFAULT_PASSERBY_TITLES[0],
+    favoriteFrequency: '04:44 AM · Cột Điện 00',
+    ...(safeAvatar ? { avatarUrl: safeAvatar } : {}),
+  };
+}
+
+export function validatePasserbyProfileDraft(draft: Partial<PasserbyProfileDraft>): {
+  valid: boolean;
+  errors: Record<string, string>;
+} {
+  const errors: Record<string, string> = {};
+
+  const displayName = (draft.displayName || '').trim();
+  if (displayName.length < 2 || displayName.length > 50) {
+    errors.displayName = 'Tên hiển thị Người Sang Đường cần từ 2 đến 50 ký tự.';
+  }
+
+  const callsign = (draft.callsign || '').trim();
+  if (
+    callsign.length < 2 ||
+    callsign.length > 32 ||
+    !/^@[a-zA-Z0-9_-]+$/.test(callsign)
+  ) {
+    errors.callsign =
+      'Mã tín hiệu phải bắt đầu bằng @, dài 2–32 ký tự và chỉ gồm chữ không dấu, số, _ hoặc -.';
+  }
+
+  if (draft.title !== undefined && draft.title.trim().length > 60) {
+    errors.title = 'Danh hiệu tối đa 60 ký tự.';
+  }
+
+  if (draft.bio !== undefined && draft.bio.trim().length > 240) {
+    errors.bio = 'Tiểu sử tín hiệu tối đa 240 ký tự.';
+  }
+
+  if (draft.favoriteFrequency !== undefined && draft.favoriteFrequency.trim().length > 40) {
+    errors.favoriteFrequency = 'Tần số yêu thích tối đa 40 ký tự.';
+  }
+
+  if (
+    draft.avatarUrl !== undefined &&
+    draft.avatarUrl.trim().length > 0 &&
+    !isValidOptionalDisplayUrl(draft.avatarUrl)
+  ) {
+    errors.avatarUrl =
+      'Ảnh đại diện phải là đường dẫn https://, tranh mẫu, hoặc ảnh tải từ máy hợp lệ.';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function validateCommentContent(raw: string): {
+  valid: boolean;
+  trimmed: string;
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (trimmed.length < 2) {
+    return {
+      valid: false,
+      trimmed,
+      error: 'Bình luận tín hiệu cần ít nhất 2 ký tự.',
+    };
+  }
+  if (trimmed.length > 600) {
+    return {
+      valid: false,
+      trimmed: trimmed.slice(0, 600),
+      error: 'Bình luận tối đa 600 ký tự.',
+    };
+  }
+  return { valid: true, trimmed };
+}
+
+export function computeStabilizationState(input: {
+  hasLiked: boolean;
+  hasSaved: boolean;
+  hasCommented: boolean;
+}): StabilizationState {
+  const missingSteps: StabilizationStepKey[] = input.hasLiked ? [] : ['like'];
+  const completedSteps = input.hasLiked ? 1 : 0;
+  const percent = input.hasLiked ? 100 : 0;
+
+  return {
+    hasLiked: input.hasLiked,
+    hasSaved: input.hasSaved,
+    hasCommented: input.hasCommented,
+    completedSteps,
+    totalSteps: 1,
+    percent,
+    isStabilized: input.hasLiked,
+    missingSteps,
+  };
+}
+
+export function canUnlockEntityAiStudioLink(params: {
+  isOwner: boolean;
+  stabilization: StabilizationState;
+}): boolean {
+  return params.isOwner || params.stabilization.isStabilized;
+}
+
+export function formatStabilizationStepLabel(step: StabilizationStepKey): string {
+  switch (step) {
+    case 'like':
+      return 'Bấm Thích nhân vật';
+    case 'save':
+      return 'Lưu hồ sơ nhân vật';
+    case 'comment':
+      return 'Bình luận vào hồ sơ';
+  }
+}
+
+export const FREQUENCY_STABILITY_TARGET_LIKES = 10;
+
+export function computeFrequencyStabilityMetric(input: {
+  likeCount?: number;
+  hasLiked?: boolean;
+  targetLikes?: number;
+}): FrequencyStabilityMetric {
+  const targetLikes = Math.max(
+    1,
+    Math.floor(
+      typeof input.targetLikes === 'number' && Number.isFinite(input.targetLikes)
+        ? input.targetLikes
+        : FREQUENCY_STABILITY_TARGET_LIKES
+    )
+  );
+  const rawLikes =
+    typeof input.likeCount === 'number' && Number.isFinite(input.likeCount)
+      ? Math.max(0, Math.floor(input.likeCount))
+      : 0;
+  const hasLiked = Boolean(input.hasLiked);
+  const effectiveLikes = hasLiked ? Math.max(1, rawLikes) : rawLikes;
+  const percent = Math.min(100, Math.round((effectiveLikes / targetLikes) * 100));
+  const filledSegments = Math.min(10, Math.round(percent / 10));
+  const isMaxed = effectiveLikes >= targetLikes;
+
+  let tier: FrequencyStabilityTier;
+  let tierLabel: string;
+
+  if (effectiveLikes === 0) {
+    tier = 'unstable';
+    tierLabel = 'CHƯA ỔN ĐỊNH';
+  } else if (percent < 30) {
+    tier = 'weak';
+    tierLabel = 'TÍN HIỆU YẾU';
+  } else if (percent < 50) {
+    tier = 'tuning';
+    tierLabel = 'ĐANG BẮT SÓNG';
+  } else if (percent < 80) {
+    tier = 'stable';
+    tierLabel = 'ỔN ĐỊNH';
+  } else {
+    tier = 'peak';
+    tierLabel = isMaxed ? 'ỔN ĐỊNH CỰC ĐẠI' : 'CỘNG HƯỞNG CAO';
+  }
+
+  return {
+    likeCount: effectiveLikes,
+    hasLiked,
+    targetLikes,
+    percent,
+    filledSegments,
+    tier,
+    tierLabel,
+    isMaxed,
+  };
+}
+
+// ============================================================================
+// Age Verification & Contaminated Frequency Access Pure Logic
+// ============================================================================
+
+export function canAccessContaminatedFrequency(params: {
+  isOwner: boolean;
+  verificationStatus: AgeVerificationStatus;
+}): boolean {
+  return params.isOwner || params.verificationStatus === 'approved';
+}
+
+export function isValidProofImageDataUrl(raw?: string | null): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (trimmed.length < 30 || trimmed.length > MAX_DISPLAY_DATA_URL_CHARS) {
+    return false;
+  }
+  const parts = trimmed.split(',');
+  return (
+    parts.length === 2 &&
+    /^data:image\/(jpeg|jpg|png|webp|gif);base64$/.test(parts[0]) &&
+    parts[1].length >= 4 &&
+    /^[A-Za-z0-9+/=]+$/.test(parts[1])
+  );
+}
+
+export function validateAgeVerificationDraft(
+  draft: Partial<AgeVerificationSubmissionDraft>
+): {
+  valid: boolean;
+  errors: Record<string, string>;
+  parsedBirthYear?: number;
+} {
+  const errors: Record<string, string> = {};
+
+  const requesterName = (draft.requesterName || '').trim();
+  if (requesterName.length < 2 || requesterName.length > 50) {
+    errors.requesterName = 'Tên hiển thị cần từ 2 đến 50 ký tự.';
+  }
+
+  const requesterCallsign = (draft.requesterCallsign || '').trim();
+  if (
+    requesterCallsign.length < 2 ||
+    requesterCallsign.length > 32 ||
+    !/^@[a-zA-Z0-9_-]+$/.test(requesterCallsign)
+  ) {
+    errors.requesterCallsign =
+      'Mã tín hiệu cần bắt đầu bằng @, dài 2–32 ký tự không dấu.';
+  }
+
+  if (!isValidProofImageDataUrl(draft.proofImageUrl)) {
+    errors.proofImageUrl =
+      'Vui lòng tải lên ảnh minh chứng hợp lệ từ máy (JPG / PNG / WebP / GIF đã nén dưới 350 KB).';
+  }
+
+  let parsedBirthYear: number | undefined;
+  const rawYear = draft.declaredBirthYear;
+  if (rawYear !== undefined && rawYear !== null && String(rawYear).trim() !== '') {
+    const num = Number(String(rawYear).trim());
+    if (!Number.isInteger(num) || num < 1920 || num > 2015) {
+      errors.declaredBirthYear = 'Năm sinh khai báo cần là số nguyên từ 1920 đến 2015.';
+    } else {
+      parsedBirthYear = num;
+    }
+  }
+
+  if (draft.note !== undefined && draft.note.trim().length > 300) {
+    errors.note = 'Ghi chú gửi Chủ Quán tối đa 300 ký tự.';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    parsedBirthYear,
+  };
+}
+
+export function formatAgeVerificationStatusLabel(status: AgeVerificationStatus): string {
+  switch (status) {
+    case 'approved':
+      return 'ĐÃ XÁC MINH 18+ · MỞ KHÓA TẦN SỐ Ô NHIỄM';
+    case 'pending':
+      return 'ĐANG CHỜ CHỦ QUÁN DUYỆT MINH CHỨNG';
+    case 'rejected':
+      return 'MINH CHỨNG BỊ TỪ CHỐI · CẦN GỬI LẠI';
+    case 'none':
+    default:
+      return 'CHƯA XÁC MINH ĐỘ TUỔI';
+  }
 }

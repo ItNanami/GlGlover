@@ -19,3 +19,27 @@
 10. **Value Poisoning on Update**: Verified owner updates `syncRate` to `"ninety"` (string instead of int `0..100`) -> `PERMISSION_DENIED` (`isValidArchiveEntity` wrapper).
 11. **Unpublished Entity Scraping via List Query**: Public visitor executes `list /entities` without `where('isPublished', '==', true)` when draft exists -> `PERMISSION_DENIED`.
 12. **Self-Assigned Admin Escalation**: Attacker `uid: "attacker1"` writes `/admins/attacker1` `{ uid: "attacker1", role: "owner" }` -> `PERMISSION_DENIED`.
+
+## 3. Passerby Profile & Frequency Stabilization Invariants (v2)
+5. **Non-PII Self-Owned Passerby Profile Invariant**: `/passerbyProfiles/{userId}` stores strictly non-PII persona fields (`uid`, `displayName`, `callsign`, `title`, `bio`, `avatarUrl`, `favoriteFrequency`, `createdAt`, `updatedAt`). `list` is always denied, `get` is restricted to `request.auth.uid == userId || isAdmin()`, and `create`/`update` require `isVerifiedUser() && request.auth.uid == userId` with `hasOnly` rejecting any `role`, `isAdmin`, or `email` field.
+6. **Saved Entities Private Subcollection Invariant**: `/passerbyProfiles/{userId}/savedEntities/{entityId}` requires `request.auth.uid == userId`, verifies the target entity exists and is published (or `isAdmin()`), forbids updates (toggle is create/delete only), and enforces `resource.data.userId == userId` on `list`.
+7. **Entity Likes & Comments Integrity Invariant**: `/entities/{entityId}/likes/{userId}` enforces 1 like per verified UID (`request.auth.uid == userId`) on published entities only; `/entities/{entityId}/comments/{commentId}` enforces `userId == request.auth.uid`, blocks non-admin spoofing of `isOwnerAuthor: true`, requires `content` length `2..600`, restricts `update` to the comment's own author with `affectedKeys().hasOnly(...)`, and permits `delete` by the author or verified owner (`isAdmin()`).
+
+## 4. Additional Red-Team Adversarial Payloads (Passerby & Stabilization)
+13. **Cross-User Profile Hijack**: Verified user A writes `/passerbyProfiles/userB` -> `PERMISSION_DENIED`.
+14. **Passerby Profile Privilege Escalation / PII Injection**: Verified user A writes `/passerbyProfiles/userA` with extra field `role: "owner"` or `email: "a@b.com"` -> `PERMISSION_DENIED` (`hasOnly` guard).
+15. **Comment Owner-Badge Spoofing**: Verified non-owner creates `/entities/SRPH-042/comments/c1` with `isOwnerAuthor: true` -> `PERMISSION_DENIED`.
+16. **Orphaned Like / Save on Non-Existent Entity**: Verified user creates `/entities/FAKE-999/likes/userA` or `/passerbyProfiles/userA/savedEntities/FAKE-999` -> `PERMISSION_DENIED` (parent `get(...).data.isPublished == true` check fails).
+17. **Cross-User Comment Tampering / Deletion**: Verified user B attempts `update` or `delete` on user A's comment -> `PERMISSION_DENIED`.
+
+## 5. Age Verification Inbox & Contaminated Frequency Invariants (v3)
+8. **Zero-Trust Age-Verification Isolation Invariant**: `/ageVerifications/{userId}` stores sensitive proof images (`proofImageUrl`) submitted by verified Passerby accounts. `list` is strictly restricted to `isAdmin()` (Owner Inbox only); `get` is restricted to `request.auth.uid == userId || isAdmin()`.
+9. **Anti-Self-Approval State Lock Invariant**: Users creating or resubmitting `/ageVerifications/{userId}` MUST set `status == 'pending'`, MUST attach a valid compressed `proofImageUrl`, and are strictly forbidden from setting `status == 'approved'`, `reviewedBy`, `reviewedAt`, or `ownerReply`. Only `isAdmin()` can transition `status` to `'approved'` or `'rejected'` (or revoke an existing approval) via strict `affectedKeys().hasOnly(...)` guards.
+10. **Server-Side Contaminated Frequency Gate Invariant**: `/contaminatedEntities/{entityId}` (and its `/likes` & `/comments` subcollections) physically isolate `CONTAMINATED // 18+` dossiers from `/entities`. Every `get`, `list`, like, and comment operation on `/contaminatedEntities` requires `isAgeVerified()` (which performs a single request-constant `get(/databases/$(database)/documents/ageVerifications/$(request.auth.uid)).data.status == 'approved'`) or `isAdmin()`. Revoking approval in the Owner Inbox immediately revokes database read access.
+
+## 6. Additional Red-Team Adversarial Payloads (Age Verification & Contaminated Access)
+18. **Self-Approved Age Verification**: Verified user A creates `/ageVerifications/userA` with `status: "approved"` -> `PERMISSION_DENIED`.
+19. **Update Status Escalation**: Verified user A updates their own pending `/ageVerifications/userA` to `status: "approved"` -> `PERMISSION_DENIED`.
+20. **Proof Image Snooping / Scraping**: Verified user B attempts `get /ageVerifications/userA` or `list /ageVerifications` -> `PERMISSION_DENIED`.
+21. **Unverified Contaminated Dossier Read**: Guest or pending/rejected user attempts `get` or `list` on `/contaminatedEntities` -> `PERMISSION_DENIED`.
+22. **Forged Proof Format (XSS / SVG / Oversized)**: Verified user A submits `/ageVerifications/userA` with `proofImageUrl: "data:image/svg+xml;base64,..."` or `javascript:...` -> `PERMISSION_DENIED`.

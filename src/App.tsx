@@ -5,33 +5,48 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Bookmark,
   BookOpen,
   Compass,
+  Inbox,
   Lock,
+  Pencil,
   Radio,
   Settings,
+  ShieldCheck,
   Tag,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
+  AgeVerificationRequest,
+  AgeVerificationStatus,
   AnomalyClass,
   BgmPreset,
   Entity,
   EntityDraft,
   EntityMode,
+  EntityStabilitySummary,
+  PasserbyProfile,
   RealityTheme,
+  SavedEntityRecord,
   SiteConfig,
+  SiteDisplaySlot,
 } from './types';
 import { SEED_ENTITIES } from './data/seedEntities';
 import {
+  canAccessContaminatedFrequency,
   DEFAULT_PRESET_TAGS,
   DEFAULT_SITE_CONFIG,
   deleteTagAcrossArchive,
   filterEntities,
+  formatAgeVerificationStatusLabel,
   formatAnomalyLabel,
   generateEntityId,
   getDisplayImageStyle,
+  isContaminatedEntity,
   mergeCustomTags,
   normalizeTag,
   renameTagAcrossArchive,
@@ -39,15 +54,31 @@ import {
   TWILIGHT_BROADCAST_EVENTS,
 } from './utils/archiveLogic';
 import {
+  deleteAgeVerificationInCloud,
   deleteEntityFromCloud,
+  fetchEntityLikeCount,
+  fetchEntityStabilitySummaries,
+  redactAgeVerificationProofInCloud,
+  reviewAgeVerificationInCloud,
   saveEntityToCloud,
+  savePasserbyProfileToCloud,
   saveSiteConfigToCloud,
   seedInitialArchiveToCloud,
   signInWithGoogleOwner,
+  signInWithGooglePasserby,
   signOutOwner,
+  submitAgeVerificationProof,
   subscribeAuthState,
+  subscribeContaminatedArchive,
+  subscribeOwnerAgeVerifications,
+  subscribePasserbyProfile,
   subscribePublicArchive,
+  subscribeSavedEntities,
+  subscribeUserAgeVerification,
   syncEntityTagUpdatesToCloud,
+  toggleEntityLikeInCloud,
+  toggleSaveEntityInCloud,
+  withdrawAgeVerificationRequest,
 } from './services/firebase';
 import { bgmController } from './utils/bgmEngine';
 import { MainGateScreen } from './components/MainGateScreen';
@@ -61,6 +92,8 @@ import { Dreamscape3DModal } from './components/Dreamscape3DModal';
 import { GuideDocModal } from './components/GuideDocModal';
 import { OwnerAdminModal } from './components/OwnerAdminModal';
 import { TagManagerPanel } from './components/TagManagerPanel';
+import { PageBackgroundLayer } from './components/PageBackgroundLayer';
+import { PasserbyProfileModal } from './components/PasserbyProfileModal';
 
 const STORAGE_THEME_KEY = 'denchuu_seraph_theme_v2';
 
@@ -98,7 +131,8 @@ export default function App() {
   const [isOwner, setIsOwner] = useState<boolean>(false);
   const [isCloudSynced, setIsCloudSynced] = useState<boolean>(false);
 
-  const [entities, setEntities] = useState<Entity[]>(SEED_ENTITIES);
+  const [standardEntities, setStandardEntities] = useState<Entity[]>(SEED_ENTITIES);
+  const [contaminatedEntities, setContaminatedEntities] = useState<Entity[]>([]);
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
 
   const userChoseThemeRef = useRef(false);
@@ -117,14 +151,27 @@ export default function App() {
   const [selectedBgm, setSelectedBgm] = useState<BgmPreset>(DEFAULT_SITE_CONFIG.bgmPreset);
 
   // 3. Filtering State (Mode + 3-Level Noise Anomaly Filter + Search + Tags)
-  const [modeTab, setModeTab] = useState<'ALL' | EntityMode>('ALL');
+  const [modeTab, setModeTab] = useState<'ALL' | EntityMode | 'SAVED'>('ALL');
   const [anomalyFilter, setAnomalyFilter] = useState<AnomalyClass | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [filterNewTagInput, setFilterNewTagInput] = useState('');
   const [isManagingTags, setIsManagingTags] = useState(false);
 
-  // 4. Modals & Interactive States
+  // 4. Passerby Profile, Saved Entities, Stability Summaries & Age Verification State
+  const [passerbyProfile, setPasserbyProfile] = useState<PasserbyProfile | null>(null);
+  const [savedRecords, setSavedRecords] = useState<SavedEntityRecord[]>([]);
+  const [entityStabilityMap, setEntityStabilityMap] = useState<
+    Record<string, EntityStabilitySummary>
+  >({});
+  const [likingEntityId, setLikingEntityId] = useState<string | null>(null);
+  const [ageVerificationRecord, setAgeVerificationRecord] =
+    useState<AgeVerificationRequest | null>(null);
+  const [ownerAgeVerifications, setOwnerAgeVerifications] = useState<AgeVerificationRequest[]>([]);
+  const [isPasserbyModalOpen, setIsPasserbyModalOpen] = useState(false);
+  const [passerbyModalInitialTab, setPasserbyModalInitialTab] = useState<'profile' | 'saved'>('profile');
+
+  // 5. Modals & Interactive States
   const [activeEntity, setActiveEntity] = useState<Entity | null>(null);
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
   const [editingEntity, setEditingEntity] = useState<Entity | null>(null);
@@ -133,8 +180,11 @@ export default function App() {
   const [twilightBroadcastBanner, setTwilightBroadcastBanner] = useState<string | null>(null);
 
   const [isOwnerPortalOpen, setIsOwnerPortalOpen] = useState(false);
+  const [ownerPortalInitialTab, setOwnerPortalInitialTab] = useState<SiteDisplaySlot | null>(null);
+  const [ownerPortalInitialSection, setOwnerPortalInitialSection] = useState<'config' | 'inbox'>(
+    'config'
+  );
   const [isRealityCheckOpen, setIsRealityCheckOpen] = useState(false);
-  const [humanityStatus, setHumanityStatus] = useState<string>('Người Qua Đường (PASSERBY // 通行人)');
 
   const [isScanningRandom, setIsScanningRandom] = useState(false);
   const [scanningFreqDisplay, setScanningFreqDisplay] = useState('404.66 MHz');
@@ -152,10 +202,10 @@ export default function App() {
     const unsubArchive = subscribePublicArchive(
       (cloudEntities) => {
         if (cloudEntities && cloudEntities.length > 0) {
-          setEntities(cloudEntities);
+          setStandardEntities(cloudEntities);
           setIsCloudSynced(true);
         } else {
-          setEntities(SEED_ENTITIES);
+          setStandardEntities(SEED_ENTITIES);
           setIsCloudSynced(false);
         }
       },
@@ -205,6 +255,10 @@ export default function App() {
                 : DEFAULT_PRESET_TAGS,
             guideDocUrl: cloudConfig.guideDocUrl,
             aiStudioUrl: cloudConfig.aiStudioUrl,
+            blueScreenSkyImageUrl: cloudConfig.blueScreenSkyImageUrl,
+            blueScreenSkyPosX: cloudConfig.blueScreenSkyPosX,
+            blueScreenSkyPosY: cloudConfig.blueScreenSkyPosY,
+            blueScreenSkyScale: cloudConfig.blueScreenSkyScale,
             gateDisplayImageUrl: cloudConfig.gateDisplayImageUrl,
             gateDisplayPosX: cloudConfig.gateDisplayPosX,
             gateDisplayPosY: cloudConfig.gateDisplayPosY,
@@ -213,6 +267,12 @@ export default function App() {
             heroDisplayPosX: cloudConfig.heroDisplayPosX,
             heroDisplayPosY: cloudConfig.heroDisplayPosY,
             heroDisplayScale: cloudConfig.heroDisplayScale,
+            pageBgImageUrl: cloudConfig.pageBgImageUrl,
+            pageBgPosX: cloudConfig.pageBgPosX,
+            pageBgPosY: cloudConfig.pageBgPosY,
+            pageBgScale: cloudConfig.pageBgScale,
+            pageBgOpacity: cloudConfig.pageBgOpacity,
+            pageBgBlur: cloudConfig.pageBgBlur,
           };
           setSiteConfig(merged);
           setSelectedBgm(merged.bgmPreset);
@@ -228,6 +288,144 @@ export default function App() {
       unsubArchive();
     };
   }, []);
+
+  // Subscribe to signed-in Passerby Profile, Saved Entities & Age Verification Status
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified) {
+      setPasserbyProfile(null);
+      setSavedRecords([]);
+      setAgeVerificationRecord(null);
+      setModeTab((prev) => (prev === 'SAVED' ? 'ALL' : prev));
+      return;
+    }
+
+    const unsubProfile = subscribePasserbyProfile(authUser, setPasserbyProfile);
+    const unsubSaved = subscribeSavedEntities(authUser.uid, setSavedRecords);
+    const unsubAgeVerify = subscribeUserAgeVerification(authUser.uid, setAgeVerificationRecord);
+
+    return () => {
+      unsubProfile();
+      unsubSaved();
+      unsubAgeVerify();
+    };
+  }, [authUser]);
+
+  // Subscribe to Owner Age Verification Inbox (strictly Owner-only)
+  useEffect(() => {
+    if (!isOwner) {
+      setOwnerAgeVerifications([]);
+      return;
+    }
+    return subscribeOwnerAgeVerifications(setOwnerAgeVerifications);
+  }, [isOwner]);
+
+  const verificationStatus: AgeVerificationStatus = ageVerificationRecord?.status ?? 'none';
+  const hasContaminatedAccess = canAccessContaminatedFrequency({
+    isOwner,
+    verificationStatus,
+  });
+
+  // Subscribe to Isolated Contaminated Frequency Archive ONLY when verified 18+ or Owner
+  useEffect(() => {
+    if (!hasContaminatedAccess) {
+      setContaminatedEntities([]);
+      setActiveEntity((prev) => (prev && isContaminatedEntity(prev) ? null : prev));
+      return;
+    }
+    return subscribeContaminatedArchive(true, setContaminatedEntities);
+  }, [hasContaminatedAccess]);
+
+  const entities = useMemo(() => {
+    const merged = hasContaminatedAccess
+      ? [...contaminatedEntities, ...standardEntities]
+      : [...standardEntities];
+    merged.sort((a, b) => b.id.localeCompare(a.id));
+    return merged;
+  }, [standardEntities, contaminatedEntities, hasContaminatedAccess]);
+
+  // Load live frequency stability (like counts + user liked state) for cloud-backed entities
+  useEffect(() => {
+    const cloudBacked: Entity[] = [
+      ...(isCloudSynced ? standardEntities : []),
+      ...(hasContaminatedAccess ? contaminatedEntities : []),
+    ];
+
+    if (cloudBacked.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    const uid = authUser && authUser.emailVerified ? authUser.uid : null;
+
+    void fetchEntityStabilitySummaries(cloudBacked, uid).then((summaries) => {
+      if (!cancelled) {
+        setEntityStabilityMap((prev) => ({ ...prev, ...summaries }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [standardEntities, contaminatedEntities, isCloudSynced, hasContaminatedAccess, authUser]);
+
+  const handleEntityLikeSynced = (entityId: string, hasLiked: boolean, likeCount: number) => {
+    const key = entityId.toUpperCase();
+    setEntityStabilityMap((prev) => ({
+      ...prev,
+      [key]: { hasLiked, likeCount },
+    }));
+  };
+
+  const handleQuickToggleEntityLike = async (entity: Entity) => {
+    if (!authUser || !authUser.emailVerified) {
+      try {
+        await signInWithGooglePasserby();
+      } catch {
+        // User cancelled or popup blocked
+      }
+      return;
+    }
+
+    const key = entity.id.toUpperCase();
+    const current = entityStabilityMap[key] ?? { likeCount: 0, hasLiked: false };
+    const optimisticLiked = !current.hasLiked;
+    const optimisticCount = Math.max(0, current.likeCount + (optimisticLiked ? 1 : -1));
+
+    setLikingEntityId(entity.id);
+    setEntityStabilityMap((prev) => ({
+      ...prev,
+      [key]: { hasLiked: optimisticLiked, likeCount: optimisticCount },
+    }));
+
+    try {
+      const nextLiked = await toggleEntityLikeInCloud(entity.id, current.hasLiked, entity.mode);
+      const freshCount = await fetchEntityLikeCount(entity.id, entity.mode);
+      setEntityStabilityMap((prev) => ({
+        ...prev,
+        [key]: {
+          hasLiked: nextLiked,
+          likeCount: nextLiked ? Math.max(1, freshCount) : freshCount,
+        },
+      }));
+    } catch {
+      // Revert optimistic update on error
+      setEntityStabilityMap((prev) => ({
+        ...prev,
+        [key]: current,
+      }));
+    } finally {
+      setLikingEntityId((prev) => (prev === entity.id ? null : prev));
+    }
+  };
+
+  const pendingInboxCount = useMemo(
+    () => ownerAgeVerifications.filter((r) => r.status === 'pending').length,
+    [ownerAgeVerifications]
+  );
+
+  const humanityStatus = isOwner
+    ? 'CHỦ QUÁN · TOÀN QUYỀN TẦN SỐ 18+'
+    : formatAgeVerificationStatusLabel(verificationStatus);
 
   // Sync 3-Theme Mode to <html> for CSS custom properties and Tailwind dark variant
   useEffect(() => {
@@ -279,6 +477,13 @@ export default function App() {
     return mergeCustomTags(siteConfig.customTags, entityTags);
   }, [siteConfig.customTags, entities]);
 
+  const savedDisplayIds = useMemo(
+    () => savedRecords.map((rec) => rec.entityDisplayId.toUpperCase()),
+    [savedRecords]
+  );
+
+  const savedDisplayIdSet = useMemo(() => new Set(savedDisplayIds), [savedDisplayIds]);
+
   const filteredEntities = useMemo(
     () =>
       filterEntities(entities, {
@@ -286,8 +491,9 @@ export default function App() {
         anomalyFilter,
         searchQuery,
         selectedTags,
+        savedDisplayIds,
       }),
-    [entities, modeTab, anomalyFilter, searchQuery, selectedTags]
+    [entities, modeTab, anomalyFilter, searchQuery, selectedTags, savedDisplayIds]
   );
 
   const vesselCount = useMemo(
@@ -297,6 +503,10 @@ export default function App() {
   const liminalCount = useMemo(
     () => entities.filter((e) => e.mode === 'LIMINAL // OPW').length,
     [entities]
+  );
+  const contaminatedCount = useMemo(
+    () => (hasContaminatedAccess ? contaminatedEntities.length : 0),
+    [hasContaminatedAccess, contaminatedEntities]
   );
 
   const toggleFilterTag = (tag: string) => {
@@ -341,7 +551,8 @@ export default function App() {
 
     const nextConfig: SiteConfig = { ...siteConfig, customTags: res.nextTags };
     setSiteConfig(nextConfig);
-    setEntities(res.nextEntities);
+    setStandardEntities(res.nextEntities.filter((e) => !isContaminatedEntity(e)));
+    setContaminatedEntities(res.nextEntities.filter((e) => isContaminatedEntity(e)));
 
     const oldKey = normalizeTag(oldTag).toLowerCase();
     setSelectedTags((prev) =>
@@ -357,7 +568,10 @@ export default function App() {
     }
 
     if (!isCloudSynced) {
-      await seedInitialArchiveToCloud(res.nextEntities, nextConfig);
+      await seedInitialArchiveToCloud(
+        res.nextEntities.filter((e) => !isContaminatedEntity(e)),
+        nextConfig
+      );
     } else {
       await saveSiteConfigToCloud(nextConfig);
       await syncEntityTagUpdatesToCloud(res.affectedEntities);
@@ -373,7 +587,8 @@ export default function App() {
 
     const nextConfig: SiteConfig = { ...siteConfig, customTags: res.nextTags };
     setSiteConfig(nextConfig);
-    setEntities(res.nextEntities);
+    setStandardEntities(res.nextEntities.filter((e) => !isContaminatedEntity(e)));
+    setContaminatedEntities(res.nextEntities.filter((e) => isContaminatedEntity(e)));
 
     const targetKey = normalizeTag(targetTag).toLowerCase();
     setSelectedTags((prev) =>
@@ -386,7 +601,10 @@ export default function App() {
     }
 
     if (!isCloudSynced) {
-      await seedInitialArchiveToCloud(res.nextEntities, nextConfig);
+      await seedInitialArchiveToCloud(
+        res.nextEntities.filter((e) => !isContaminatedEntity(e)),
+        nextConfig
+      );
     } else {
       await saveSiteConfigToCloud(nextConfig);
       await syncEntityTagUpdatesToCloud(res.affectedEntities);
@@ -410,7 +628,13 @@ export default function App() {
     const lng = (138.8 + ((entities.length * 0.29) % 1.5)).toFixed(4);
     const coords = draft.coordinates || `${lat}° B · ${lng}° Đ`;
 
-    await saveEntityToCloud(displayId, draft, coords, Boolean(editingEntityId));
+    await saveEntityToCloud(
+      displayId,
+      draft,
+      coords,
+      Boolean(editingEntityId),
+      editingEntity?.mode
+    );
 
     if (newlyCreatedTags.length > 0) {
       const nextTags = mergeCustomTags(siteConfig.customTags, [
@@ -435,7 +659,7 @@ export default function App() {
     }
 
     setEditingEntity(null);
-    setModeTab('ALL');
+    setModeTab(draft.mode === 'CONTAMINATED // 18+' ? 'CONTAMINATED // 18+' : 'ALL');
     setAnomalyFilter(null);
     setSearchQuery('');
     setSelectedTags([]);
@@ -446,7 +670,7 @@ export default function App() {
     if (!isCloudSynced) {
       await seedInitialArchiveToCloud(SEED_ENTITIES, siteConfig);
     }
-    await deleteEntityFromCloud(target.id);
+    await deleteEntityFromCloud(target.id, target.mode);
     if (activeEntity?.id === target.id) {
       setActiveEntity(null);
     }
@@ -495,15 +719,20 @@ export default function App() {
       isRealityCheckOpen ||
       is3DOpen ||
       isGuideOpen ||
-      isOwnerPortalOpen
+      isOwnerPortalOpen ||
+      isPasserbyModalOpen
   );
 
   const sectorStatusLabel =
     modeTab === 'ALL'
       ? 'PHÂN KHU: TẤT CẢ TẦN SỐ'
-      : modeTab === 'VESSEL // 1:1'
-        ? 'PHÂN KHU: TẦN SỐ ĐƠN (SOLO ECHO // 単一波長)'
-        : 'PHÂN KHU: VÙNG NHIỄU SÓNG (GLITCH REALM // 異常領域)';
+      : modeTab === 'SAVED'
+        ? 'PHÂN KHU: TỦ HỒ SƠ ĐÃ LƯU CỦA NGƯỜI SANG ĐƯỜNG'
+        : modeTab === 'CONTAMINATED // 18+'
+          ? 'PHÂN KHU: TẦN SỐ Ô NHIỄM (CONTAMINATED // 汚染波長 · 18+)'
+          : modeTab === 'VESSEL // 1:1'
+            ? 'PHÂN KHU: TẦN SỐ ĐƠN (SOLO ECHO // 単一波長)'
+            : 'PHÂN KHU: VÙNG NHIỄU SÓNG (GLITCH REALM // 異常領域)';
 
   const currentThemeInfo = THEME_BUTTON_LABELS[theme];
 
@@ -525,13 +754,23 @@ export default function App() {
           onEnterArchive={handleEnterFromMainGate}
           onOpen3DRealm={() => setIs3DOpen(true)}
           isOwner={isOwner}
-          onOpenOwnerPortal={() => setIsOwnerPortalOpen(true)}
+          passerbyProfile={passerbyProfile}
+          onOpenPasserbyProfile={() => {
+            setPasserbyModalInitialTab('profile');
+            setIsPasserbyModalOpen(true);
+          }}
+          onOpenOwnerPortal={(displayTab) => {
+            setOwnerPortalInitialTab(displayTab ?? null);
+            setIsOwnerPortalOpen(true);
+          }}
         />
       ) : (
         <div
           className="min-h-screen flex flex-col denchuu-grid-bg text-[var(--text-main)] relative"
           data-state="archive-active"
         >
+          <PageBackgroundLayer siteConfig={siteConfig} />
+
           {/* Midnight CRT Scanlines Overlay */}
           {theme === 'midnight' && (
             <div
@@ -567,17 +806,19 @@ export default function App() {
           </div>
 
           {/* Top Liquid Chrome Strip & Cobalt Lore Marquee */}
-          <div className="chrome-bar" />
-          <div className="ticker-wrap">
-            <div className="ticker-track">
-              <span>✦ TẦN SỐ ĐÈN ĐƯỜNG THỨ 7 · DENCHUU PROTOCOL // SERAPH-06</span>
-              <span>[!] 04:44 SÁNG — KHÔNG NHÌN TRỰC DIỆN VÀO THỰC THỂ 6 CÁNH TRÊN CỘT ĐIỆN SỐ 00</span>
-              <span>TẦN SỐ ĐƠN (SOLO ECHO // 単一波長) • VÙNG NHIỄU SÓNG (GLITCH REALM // 異常領域)</span>
-              <span className="text-[#FF85A1]">✦ TÍN HIỆU ĐỒNG BỘ: 99.4% — 通行、標識につき。</span>
-              <span>✦ TẦN SỐ ĐÈN ĐƯỜNG THỨ 7 · DENCHUU PROTOCOL // SERAPH-06</span>
-              <span>[!] 04:44 SÁNG — KHÔNG NHÌN TRỰC DIỆN VÀO THỰC THỂ 6 CÁNH TRÊN CỘT ĐIỆN SỐ 00</span>
-              <span>TẦN SỐ ĐƠN (SOLO ECHO // 単一波長) • VÙNG NHIỄU SÓNG (GLITCH REALM // 異常領域)</span>
-              <span className="text-[#FF85A1]">✦ TÍN HIỆU ĐỒNG BỘ: 99.4% — 通行、標識につき。</span>
+          <div className="relative z-20">
+            <div className="chrome-bar" />
+            <div className="ticker-wrap">
+              <div className="ticker-track">
+                <span>✦ TẦN SỐ ĐÈN ĐƯỜNG THỨ 7 · DENCHUU PROTOCOL // SERAPH-06</span>
+                <span>[!] 04:44 SÁNG — KHÔNG NHÌN TRỰC DIỆN VÀO THỰC THỂ 6 CÁNH TRÊN CỘT ĐIỆN SỐ 00</span>
+                <span>TẦN SỐ ĐƠN (SOLO ECHO // 単一波長) • VÙNG NHIỄU SÓNG (GLITCH REALM // 異常領域)</span>
+                <span className="text-[#FF85A1]">✦ TÍN HIỆU ĐỒNG BỘ: 99.4% — 通行、標識につき。</span>
+                <span>✦ TẦN SỐ ĐÈN ĐƯỜNG THỨ 7 · DENCHUU PROTOCOL // SERAPH-06</span>
+                <span>[!] 04:44 SÁNG — KHÔNG NHÌN TRỰC DIỆN VÀO THỰC THỂ 6 CÁNH TRÊN CỘT ĐIỆN SỐ 00</span>
+                <span>TẦN SỐ ĐƠN (SOLO ECHO // 単一波長) • VÙNG NHIỄU SÓNG (GLITCH REALM // 異常領域)</span>
+                <span className="text-[#FF85A1]">✦ TÍN HIỆU ĐỒNG BỘ: 99.4% — 通行、標識につき。</span>
+              </div>
             </div>
           </div>
 
@@ -659,10 +900,31 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIsRealityCheckOpen(true)}
-                  title="Mở CAPTCHA kiểm chứng nhân tính"
-                  className="px-3 py-1.5 border-2 border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-main)] hover:bg-[var(--cobalt)] hover:text-white font-pixel text-xs font-bold transition-colors whitespace-nowrap"
+                  data-testid="humanity-verify-btn"
+                  title={
+                    hasContaminatedAccess
+                      ? 'Đã xác minh độ tuổi 18+ · Mở khóa Tần Số Ô Nhiễm'
+                      : verificationStatus === 'pending'
+                        ? 'Minh chứng đang chờ Chủ Quán xét duyệt'
+                        : 'Xác minh độ tuổi 18+ để mở khóa Tần Số Ô Nhiễm'
+                  }
+                  className={`px-3 py-1.5 border-2 font-pixel text-xs font-bold transition-colors whitespace-nowrap ${
+                    hasContaminatedAccess
+                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white'
+                      : verificationStatus === 'pending'
+                        ? 'border-[#002BFF] bg-blue-50 dark:bg-blue-950/50 text-[#002BFF] dark:text-[#93C5FD] hover:bg-[#002BFF] hover:text-white'
+                        : verificationStatus === 'rejected'
+                          ? 'border-[#E11D48] bg-rose-50 dark:bg-rose-950/50 text-[#E11D48] hover:bg-[#E11D48] hover:text-white'
+                          : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-main)] hover:bg-[var(--cobalt)] hover:text-white'
+                  }`}
                 >
-                  [?] NHÂN TÍNH
+                  {hasContaminatedAccess
+                    ? '[✓] NHÂN TÍNH'
+                    : verificationStatus === 'pending'
+                      ? '[⏳] NHÂN TÍNH'
+                      : verificationStatus === 'rejected'
+                        ? '[!] NHÂN TÍNH'
+                        : '[?] NHÂN TÍNH'}
                 </button>
 
                 <button
@@ -675,9 +937,52 @@ export default function App() {
                   <span>DÒ TẦN SỐ</span>
                 </button>
 
-                {/* Owner-only Forge Signage & Admin vs Visitor Owner Gate */}
+                {/* Passerby Profile Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasserbyModalInitialTab('profile');
+                    setIsPasserbyModalOpen(true);
+                  }}
+                  title="Hồ Sơ Người Sang Đường & Tủ Nhân Vật Đã Lưu"
+                  className="px-3 py-1.5 border-2 border-[var(--cobalt)] bg-[var(--bg-surface)] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white font-pixel text-xs font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap max-w-[190px]"
+                >
+                  {passerbyProfile?.avatarUrl ? (
+                    <img
+                      src={passerbyProfile.avatarUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-4 h-4 object-cover border border-current shrink-0"
+                    />
+                  ) : (
+                    <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {passerbyProfile ? passerbyProfile.displayName : 'NGƯỜI SANG ĐƯỜNG'}
+                  </span>
+                </button>
+
+                {/* Owner-only Forge Signage, Verification Inbox & Admin vs Visitor Owner Gate */}
                 {isOwner ? (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOwnerPortalInitialTab(null);
+                        setOwnerPortalInitialSection('inbox');
+                        setIsOwnerPortalOpen(true);
+                      }}
+                      title="Hòm Thư Chủ Quán · Duyệt minh chứng độ tuổi 18+"
+                      className="px-2.5 py-1.5 border-2 border-[#070B19] bg-[#18040E] text-[#FFE4E6] hover:bg-[#E11D48] hover:text-white font-pixel text-xs font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Inbox className="w-3.5 h-3.5" />
+                      <span>HÒM THƯ</span>
+                      {pendingInboxCount > 0 && (
+                        <span className="px-1.5 py-0.5 bg-[#E11D48] text-white font-tech text-[10px] font-bold">
+                          {pendingInboxCount}
+                        </span>
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -692,7 +997,11 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIsOwnerPortalOpen(true)}
+                      onClick={() => {
+                        setOwnerPortalInitialTab(null);
+                        setOwnerPortalInitialSection('config');
+                        setIsOwnerPortalOpen(true);
+                      }}
                       aria-label="Mở Bảng Quản Trị Chủ Quán"
                       className="p-1.5 border-2 border-[var(--border)] bg-[var(--bg-sub)] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white transition-colors"
                     >
@@ -702,7 +1011,11 @@ export default function App() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setIsOwnerPortalOpen(true)}
+                    onClick={() => {
+                      setOwnerPortalInitialTab(null);
+                      setOwnerPortalInitialSection('config');
+                      setIsOwnerPortalOpen(true);
+                    }}
                     className="px-3 py-1.5 border-2 border-[var(--border)] bg-[var(--bg-sub)] text-[var(--text-main)] hover:bg-[var(--cobalt)] hover:text-white font-pixel text-xs font-bold transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     <Lock className="w-3 h-3" />
@@ -837,11 +1150,68 @@ export default function App() {
                         GLITCH REALM // 異常領域
                       </small>
                     </button>
+
+                    <button
+                      role="tab"
+                      type="button"
+                      aria-selected={modeTab === 'CONTAMINATED // 18+'}
+                      data-testid="contaminated-mode-tab"
+                      onClick={() => setModeTab('CONTAMINATED // 18+')}
+                      className={`px-3.5 py-2 font-pixel text-xs sm:text-[13px] font-bold border-2 inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                        modeTab === 'CONTAMINATED // 18+'
+                          ? 'bg-[#18040E] text-[#FFE4E6] border-[#E11D48] shadow-[3px_3px_0px_#E11D48]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border)] hover:border-[#E11D48]'
+                      }`}
+                    >
+                      {hasContaminatedAccess ? (
+                        <span aria-hidden="true" className="text-[#E11D48] font-black">
+                          ☣
+                        </span>
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 text-[#E11D48] shrink-0" />
+                      )}
+                      <span>
+                        TẦN SỐ Ô NHIỄM{hasContaminatedAccess ? ` (${contaminatedCount})` : ' · 18+'}
+                      </span>
+                      <small className="opacity-80 font-tech text-[10px] hidden sm:inline">
+                        CONTAMINATED // 汚染波長
+                      </small>
+                    </button>
+
+                    {authUser && (
+                      <button
+                        role="tab"
+                        type="button"
+                        aria-selected={modeTab === 'SAVED'}
+                        onClick={() => setModeTab('SAVED')}
+                        className={`px-3.5 py-2 font-pixel text-xs sm:text-[13px] font-bold border-2 inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                          modeTab === 'SAVED'
+                            ? 'bg-[#002BFF] text-white border-[#070B19] shadow-[3px_3px_0px_#070B19]'
+                            : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border)] hover:border-[var(--cobalt)]'
+                        }`}
+                      >
+                        <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                        <span>ĐÃ LƯU ({savedDisplayIds.length})</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 {/* Right Column (.hero-right): Custom Owner Display Image or Default Liquid-Chrome Traffic Signage SVG */}
-                <div className="border-t-2 lg:border-t-0 lg:border-l-2 border-[var(--border)] bg-gradient-to-br from-[#002BFF] via-[#1D4ED8] to-[#070B19] p-3.5 flex items-center justify-center min-h-[210px]">
+                <div className="relative border-t-2 lg:border-t-0 lg:border-l-2 border-[var(--border)] bg-gradient-to-br from-[#002BFF] via-[#1D4ED8] to-[#070B19] p-3.5 flex items-center justify-center min-h-[210px]">
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOwnerPortalInitialTab('hero');
+                        setIsOwnerPortalOpen(true);
+                      }}
+                      className="absolute top-2.5 right-2.5 z-20 px-2 py-1 bg-[#040712]/80 hover:bg-white hover:text-[#002BFF] border border-white/50 text-white font-tech text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Pencil className="w-2.5 h-2.5" />
+                      <span>Sửa ảnh</span>
+                    </button>
+                  )}
                   {resolvedHeroDisplayUrl && !heroImgFailed ? (
                     <div className="relative w-full h-full min-h-[205px] max-h-[260px] border-2 border-white/60 bg-[#070B19] overflow-hidden">
                       <div
@@ -937,203 +1307,285 @@ export default function App() {
               )}
             </section>
 
-            {/* Search & Custom Tag Filter Retro Panel (.retro-box.search-panel) */}
-            <section
-              aria-label="Tìm kiếm và lọc tần số"
-              className="retro-box p-4 my-5 space-y-3"
-            >
-              <div className="flex flex-wrap gap-2.5 items-center">
-                {/* > Prompt Search Input */}
-                <div className="relative flex-1 min-w-[220px]">
-                  <label htmlFor="archive-search-input" className="sr-only">
-                    Tìm tên nhân vật, mã hiệu (#SRPH), điển tích, tác giả hoặc #nhãn
-                  </label>
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 font-tech font-bold text-[var(--cobalt)] pointer-events-none"
-                  >
-                    &gt;
-                  </span>
-                  <input
-                    id="archive-search-input"
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Tìm tên nhân vật, mã hiệu (#SRPH), điển tích, tác giả hoặc #nhãn..."
-                    className="w-full py-2 pl-7 pr-8 bg-[var(--bg-sub)] border-2 border-[var(--border)] text-[var(--text-main)] font-tech text-xs sm:text-[12.5px] focus:border-[var(--crimson)] focus:outline-none"
-                  />
-                  {searchQuery && (
+            {/* Search & Custom Tag Filter Retro Panel (hidden when viewing locked Contaminated Quarantine Gate) */}
+            {!(modeTab === 'CONTAMINATED // 18+' && !hasContaminatedAccess) && (
+              <section
+                aria-label="Tìm kiếm và lọc tần số"
+                className="retro-box p-4 my-5 space-y-3"
+              >
+                <div className="flex flex-wrap gap-2.5 items-center">
+                  {/* > Prompt Search Input */}
+                  <div className="relative flex-1 min-w-[220px]">
+                    <label htmlFor="archive-search-input" className="sr-only">
+                      Tìm tên nhân vật, mã hiệu (#SRPH), điển tích, tác giả hoặc #nhãn
+                    </label>
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 font-tech font-bold text-[var(--cobalt)] pointer-events-none"
+                    >
+                      &gt;
+                    </span>
+                    <input
+                      id="archive-search-input"
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Tìm tên nhân vật, mã hiệu (#SRPH), điển tích, tác giả hoặc #nhãn..."
+                      className="w-full py-2 pl-7 pr-8 bg-[var(--bg-sub)] border-2 border-[var(--border)] text-[var(--text-main)] font-tech text-xs sm:text-[12.5px] focus:border-[var(--crimson)] focus:outline-none"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Xóa từ khóa tìm kiếm"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--crimson)] font-pixel text-sm font-bold"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Compact Anomaly Level Filters & Loa 04:44 */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ANOMALY_LEVELS.map((lvl) => {
+                      const active = anomalyFilter === lvl.id;
+                      return (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            setAnomalyFilter((prev) => (prev === lvl.id ? null : lvl.id))
+                          }
+                          title={lvl.desc}
+                          className={`px-2.5 py-2 font-pixel text-xs font-bold border-2 transition-colors whitespace-nowrap ${
+                            active
+                              ? lvl.id === 'Seraphic'
+                                ? 'bg-[#E11D48] text-white border-[#070B19] shadow-[2px_2px_0px_#070B19]'
+                                : 'bg-[#002BFF] text-white border-[#070B19] shadow-[2px_2px_0px_#070B19]'
+                              : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border)] hover:border-[var(--crimson)]'
+                          }`}
+                        >
+                          Cấp {formatAnomalyLabel(lvl.id)}
+                        </button>
+                      );
+                    })}
+
                     <button
                       type="button"
-                      onClick={() => setSearchQuery('')}
-                      aria-label="Xóa từ khóa tìm kiếm"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--crimson)] font-pixel text-sm font-bold"
+                      onClick={handleTriggerTwilightBroadcast}
+                      title="Nghe tín hiệu Loa Cột Điện 04:44"
+                      className="px-2.5 py-2 border-2 border-[var(--border)] bg-[var(--bg-sub)] text-[var(--text-main)] hover:bg-[var(--cobalt)] hover:text-white font-pixel text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                     >
-                      ✕
+                      <Radio className="w-3.5 h-3.5 text-[var(--crimson)]" />
+                      <span>LOA 04:44</span>
                     </button>
-                  )}
-                </div>
+                  </div>
 
-                {/* Compact Anomaly Level Filters & Loa 04:44 */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {ANOMALY_LEVELS.map((lvl) => {
-                    const active = anomalyFilter === lvl.id;
-                    return (
+                  {/* Owner-only Quick New Tag Input & Tag Manager Toggle */}
+                  {isOwner && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <form onSubmit={handleCreateFilterTag} className="flex gap-1.5 shrink-0">
+                        <label htmlFor="filter-new-tag-input" className="sr-only">
+                          Tạo nhãn mới
+                        </label>
+                        <input
+                          id="filter-new-tag-input"
+                          type="text"
+                          value={filterNewTagInput}
+                          onChange={(e) => setFilterNewTagInput(e.target.value)}
+                          placeholder="+ Tạo nhãn mới..."
+                          className="w-40 sm:w-44 py-2 px-2.5 bg-[var(--bg-surface)] border-2 border-[var(--border)] text-[var(--text-main)] font-tech text-xs focus:border-[var(--crimson)] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-2 bg-[#002BFF] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#1D4ED8] font-pixel text-xs font-bold whitespace-nowrap"
+                        >
+                          THÊM NHÃN
+                        </button>
+                      </form>
+
                       <button
-                        key={lvl.id}
                         type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          setAnomalyFilter((prev) => (prev === lvl.id ? null : lvl.id))
-                        }
-                        title={lvl.desc}
-                        className={`px-2.5 py-2 font-pixel text-xs font-bold border-2 transition-colors whitespace-nowrap ${
-                          active
-                            ? lvl.id === 'Seraphic'
-                              ? 'bg-[#E11D48] text-white border-[#070B19] shadow-[2px_2px_0px_#070B19]'
-                              : 'bg-[#002BFF] text-white border-[#070B19] shadow-[2px_2px_0px_#070B19]'
+                        aria-expanded={isManagingTags}
+                        onClick={() => setIsManagingTags((prev) => !prev)}
+                        className={`px-2.5 py-2 border-2 font-pixel text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                          isManagingTags
+                            ? 'bg-[#E11D48] text-white border-[#070B19] shadow-[2px_2px_0px_#070B19]'
                             : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border)] hover:border-[var(--crimson)]'
                         }`}
                       >
-                        Cấp {formatAnomalyLabel(lvl.id)}
+                        <Tag className="w-3.5 h-3.5" />
+                        <span>{isManagingTags ? 'ĐÓNG SỬA NHÃN' : 'SỬA / XÓA NHÃN'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Owner-only Inline Tag Rename / Delete Drawer */}
+                {isOwner && isManagingTags && (
+                  <TagManagerPanel
+                    compact
+                    tags={availableTags}
+                    entities={entities}
+                    onRenameTag={handleRenameTag}
+                    onDeleteTag={handleDeleteTag}
+                  />
+                )}
+
+                {/* Tags Row (.tags-row) */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-dashed border-[#002BFF]/35 dark:border-[#38BDF8]/35">
+                  <span className="font-tech text-[11px] font-bold text-[var(--text-muted)] mr-1">
+                    NHÃN://
+                  </span>
+                  {availableTags.map((tag) => {
+                    const isSelected = selectedTags.some(
+                      (t) => t.toLowerCase() === tag.toLowerCase()
+                    );
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => toggleFilterTag(tag)}
+                        aria-pressed={isSelected}
+                        className={`px-2.5 py-1 font-tech text-[11px] border transition-all whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-[#002BFF] text-white border-[#070B19] shadow-[2px_2px_0px_#E11D48] font-bold'
+                            : 'bg-[var(--bg-sub)] text-[var(--text-main)] border-[var(--border)] hover:border-[var(--crimson)] hover:text-[var(--crimson)]'
+                        }`}
+                      >
+                        {tag}
                       </button>
                     );
                   })}
 
-                  <button
-                    type="button"
-                    onClick={handleTriggerTwilightBroadcast}
-                    title="Nghe tín hiệu Loa Cột Điện 04:44"
-                    className="px-2.5 py-2 border-2 border-[var(--border)] bg-[var(--bg-sub)] text-[var(--text-main)] hover:bg-[var(--cobalt)] hover:text-white font-pixel text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Radio className="w-3.5 h-3.5 text-[var(--crimson)]" />
-                    <span>LOA 04:44</span>
-                  </button>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="ml-1.5 font-tech text-[11px] font-bold text-[var(--crimson)] underline whitespace-nowrap"
+                    >
+                      [Xóa bộ lọc ({activeFilterCount})]
+                    </button>
+                  )}
                 </div>
-
-                {/* Owner-only Quick New Tag Input & Tag Manager Toggle */}
-                {isOwner && (
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <form onSubmit={handleCreateFilterTag} className="flex gap-1.5 shrink-0">
-                      <label htmlFor="filter-new-tag-input" className="sr-only">
-                        Tạo nhãn mới
-                      </label>
-                      <input
-                        id="filter-new-tag-input"
-                        type="text"
-                        value={filterNewTagInput}
-                        onChange={(e) => setFilterNewTagInput(e.target.value)}
-                        placeholder="+ Tạo nhãn mới..."
-                        className="w-40 sm:w-44 py-2 px-2.5 bg-[var(--bg-surface)] border-2 border-[var(--border)] text-[var(--text-main)] font-tech text-xs focus:border-[var(--crimson)] focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-2 bg-[#002BFF] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#1D4ED8] font-pixel text-xs font-bold whitespace-nowrap"
-                      >
-                        THÊM NHÃN
-                      </button>
-                    </form>
-
-                    <button
-                      type="button"
-                      aria-expanded={isManagingTags}
-                      onClick={() => setIsManagingTags((prev) => !prev)}
-                      className={`px-2.5 py-2 border-2 font-pixel text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                        isManagingTags
-                          ? 'bg-[#E11D48] text-white border-[#070B19] shadow-[2px_2px_0px_#070B19]'
-                          : 'bg-[var(--bg-surface)] text-[var(--text-main)] border-[var(--border)] hover:border-[var(--crimson)]'
-                      }`}
-                    >
-                      <Tag className="w-3.5 h-3.5" />
-                      <span>{isManagingTags ? 'ĐÓNG SỬA NHÃN' : 'SỬA / XÓA NHÃN'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Owner-only Inline Tag Rename / Delete Drawer */}
-              {isOwner && isManagingTags && (
-                <TagManagerPanel
-                  compact
-                  tags={availableTags}
-                  entities={entities}
-                  onRenameTag={handleRenameTag}
-                  onDeleteTag={handleDeleteTag}
-                />
-              )}
-
-              {/* Tags Row (.tags-row) */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-dashed border-[#002BFF]/35 dark:border-[#38BDF8]/35">
-                <span className="font-tech text-[11px] font-bold text-[var(--text-muted)] mr-1">
-                  NHÃN://
-                </span>
-                {availableTags.map((tag) => {
-                  const isSelected = selectedTags.some(
-                    (t) => t.toLowerCase() === tag.toLowerCase()
-                  );
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleFilterTag(tag)}
-                      aria-pressed={isSelected}
-                      className={`px-2.5 py-1 font-tech text-[11px] border transition-all whitespace-nowrap ${
-                        isSelected
-                          ? 'bg-[#002BFF] text-white border-[#070B19] shadow-[2px_2px_0px_#E11D48] font-bold'
-                          : 'bg-[var(--bg-sub)] text-[var(--text-main)] border-[var(--border)] hover:border-[var(--crimson)] hover:text-[var(--crimson)]'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetAllFilters}
-                    className="ml-1.5 font-tech text-[11px] font-bold text-[var(--crimson)] underline whitespace-nowrap"
-                  >
-                    [Xóa bộ lọc ({activeFilterCount})]
-                  </button>
-                )}
-              </div>
-            </section>
+              </section>
+            )}
 
             {/* Status Bar matching prototype (.status-bar) */}
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 font-tech text-[11px] text-[var(--text-muted)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mt-3 mb-2 font-tech text-[11px] text-[var(--text-muted)]">
               <div>{sectorStatusLabel}</div>
               <div className="tabular-nums">
                 <span className="text-[var(--crimson)]">✦</span>{' '}
-                <span>{filteredEntities.length} THỰC THỂ TÌM THẤY</span>
+                <span>
+                  {modeTab === 'CONTAMINATED // 18+' && !hasContaminatedAccess
+                    ? 'TRUY CẬP BỊ NIÊM PHONG · CẦN DUYỆT 18+'
+                    : `${filteredEntities.length} THỰC THỂ TÌM THẤY`}
+                </span>
               </div>
             </div>
 
-            {/* Entity Grid (.entity-grid) */}
+            {/* Entity Grid (.entity-grid) or Quarantine Gate for Unverified Contaminated Access */}
             <section id="entity-grid" aria-label="Danh mục tần số thực thể">
-              {filteredEntities.length === 0 ? (
+              {modeTab === 'CONTAMINATED // 18+' && !hasContaminatedAccess ? (
+                <div
+                  data-testid="contaminated-quarantine-gate"
+                  className="retro-box overflow-hidden my-2 border-[#E11D48]"
+                >
+                  <div className="px-4 py-1.5 bg-[#18040E] text-[#FFE4E6] border-b-2 border-[#E11D48] flex items-center justify-between gap-2 font-tech text-xs font-bold">
+                    <span>SECURITY://CONTAMINATED_SECTOR_18+.LOCKED</span>
+                    <span className="px-1.5 py-0.5 bg-[#E11D48] text-white text-[10px]">
+                      CHỈ DÀNH CHO TÀI KHOẢN ĐÃ DUYỆT 18+
+                    </span>
+                  </div>
+
+                  <div className="p-4 sm:p-5 bg-[var(--bg-surface)] text-center space-y-3">
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <div className="w-9 h-9 border-2 border-[#E11D48] bg-[#18040E] text-[#FFE4E6] flex items-center justify-center shadow-[3px_3px_0px_#E11D48] shrink-0">
+                        <Lock className="w-4 h-4" />
+                      </div>
+                      <h2 className="font-pixel text-xl sm:text-2xl font-bold text-[#E11D48]">
+                        ERR 403 // KHU VỰC TẦN SỐ Ô NHIỄM BỊ NIÊM PHONG
+                      </h2>
+                    </div>
+
+                    <p className="text-xs sm:text-[13px] text-[var(--text-muted)] max-w-2xl mx-auto leading-relaxed">
+                      Các hồ sơ thuộc phân loại <strong>Tần Số Ô Nhiễm (CONTAMINATED // 汚染波長)</strong> được bảo vệ ở cấp độ máy chủ. Chỉ tài khoản đã gửi <strong>ảnh minh chứng độ tuổi</strong> trong mục <strong>[?] NHÂN TÍNH</strong> và được <strong>Chủ Quán duyệt trong Hòm Thư</strong> mới được phép truy cập.
+                    </p>
+
+                    <div className="max-w-xl mx-auto px-3 py-2 bg-[var(--bg-sub)] border border-dashed border-[var(--border)] text-xs flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+                      <span className="font-tech text-[10px] font-bold text-[var(--cobalt)]">
+                        TRẠNG THÁI HIỆN TẠI:
+                      </span>
+                      <span className="font-pixel text-sm font-bold text-[var(--text-main)]">
+                        {!authUser
+                          ? 'CHƯA ĐĂNG NHẬP TÀI KHOẢN NGƯỜI SANG ĐƯỜNG'
+                          : formatAgeVerificationStatusLabel(verificationStatus)}
+                      </span>
+                      {verificationStatus === 'rejected' && ageVerificationRecord?.ownerReply && (
+                        <p className="w-full text-xs text-[#E11D48] pt-0.5 inline-flex items-center gap-1 justify-center">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>Phản hồi Chủ Quán: {ageVerificationRecord.ownerReply}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsRealityCheckOpen(true)}
+                        data-testid="quarantine-open-verify-btn"
+                        className="px-4 py-2 bg-[#E11D48] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#BE123C] font-pixel text-xs sm:text-sm font-bold inline-flex items-center gap-1.5"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>
+                          {verificationStatus === 'pending'
+                            ? 'XEM TRẠNG THÁI XÁC MINH [⏳]'
+                            : 'MỞ [?] NHÂN TÍNH · GỬI MINH CHỨNG 18+'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setModeTab('ALL')}
+                        className="px-4 py-2 bg-[var(--bg-surface)] text-[var(--text-main)] border-2 border-[var(--border)] hover:border-[var(--cobalt)] font-pixel text-xs sm:text-sm font-bold"
+                      >
+                        QUAY VỀ TẤT CẢ TẦN SỐ
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : filteredEntities.length === 0 ? (
                 <EmptyArchiveState onReset={resetAllFilters} />
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[18px]">
-                  {filteredEntities.map((entity) => (
-                    <EntityCard
-                      key={entity.id}
-                      entity={entity}
-                      isOwner={isOwner}
-                      isRevealed={activeEntity?.id === entity.id}
-                      onEdit={(ent) => {
-                        setEditingEntity(ent);
-                        setPrefillDraft(null);
-                        setIsRegisterOpen(true);
-                      }}
-                      onSelect={(ent) => setActiveEntity(ent)}
-                      onTagClick={(tag) => {
-                        if (!selectedTags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-                          setSelectedTags((prev) => [...prev, tag]);
-                        }
-                      }}
-                    />
-                  ))}
+                  {filteredEntities.map((entity) => {
+                    const stabilitySummary = entityStabilityMap[entity.id.toUpperCase()];
+                    return (
+                      <EntityCard
+                        key={entity.id}
+                        entity={entity}
+                        isOwner={isOwner}
+                        isSaved={savedDisplayIdSet.has(entity.id.toUpperCase())}
+                        likeCount={stabilitySummary?.likeCount ?? 0}
+                        hasLiked={stabilitySummary?.hasLiked ?? false}
+                        isLiking={likingEntityId === entity.id}
+                        onToggleLike={handleQuickToggleEntityLike}
+                        isRevealed={activeEntity?.id === entity.id}
+                        onEdit={(ent) => {
+                          setEditingEntity(ent);
+                          setPrefillDraft(null);
+                          setIsRegisterOpen(true);
+                        }}
+                        onSelect={(ent) => setActiveEntity(ent)}
+                        onTagClick={(tag) => {
+                          if (!selectedTags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+                            setSelectedTags((prev) => [...prev, tag]);
+                          }
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1163,6 +1615,18 @@ export default function App() {
                 >
                   Cổng Vào 04:44
                 </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerPortalInitialTab('bg');
+                      setIsOwnerPortalOpen(true);
+                    }}
+                    className="text-[var(--cobalt)] hover:text-[var(--crimson)] underline font-bold"
+                  >
+                    Chỉnh Ảnh Nền
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsOwnerPortalOpen(true)}
@@ -1188,9 +1652,23 @@ export default function App() {
       <EntityDetailModal
         entity={activeEntity}
         onClose={() => setActiveEntity(null)}
+        user={authUser}
         isOwner={isOwner}
+        passerbyProfile={passerbyProfile}
+        isSaved={Boolean(activeEntity && savedDisplayIdSet.has(activeEntity.id.toUpperCase()))}
         siteGuideDocUrl={siteConfig.guideDocUrl}
         siteAiStudioUrl={siteConfig.aiStudioUrl}
+        onSignInPasserby={async () => {
+          await signInWithGooglePasserby();
+        }}
+        onOpenPasserbyProfile={() => {
+          setPasserbyModalInitialTab('profile');
+          setIsPasserbyModalOpen(true);
+        }}
+        onToggleSaveEntity={async (ent, currentlySaved) => {
+          await toggleSaveEntityInCloud(ent, currentlySaved);
+        }}
+        onLikeChange={handleEntityLikeSynced}
         onEditEntity={(ent) => {
           setActiveEntity(null);
           setEditingEntity(ent);
@@ -1198,6 +1676,34 @@ export default function App() {
           setIsRegisterOpen(true);
         }}
         onDeleteEntity={handleDeleteEntity}
+      />
+
+      <PasserbyProfileModal
+        isOpen={isPasserbyModalOpen}
+        onClose={() => setIsPasserbyModalOpen(false)}
+        user={authUser}
+        isOwner={isOwner}
+        profile={passerbyProfile}
+        savedRecords={savedRecords}
+        entities={entities}
+        initialTab={passerbyModalInitialTab}
+        onSignIn={async () => {
+          await signInWithGooglePasserby();
+        }}
+        onSignOut={async () => {
+          await signOutOwner();
+        }}
+        onSaveProfile={async (draft) => {
+          const updated = await savePasserbyProfileToCloud(draft);
+          setPasserbyProfile(updated);
+        }}
+        onOpenEntity={(ent) => {
+          setHasEnteredArchive(true);
+          setActiveEntity(ent);
+        }}
+        onRemoveSaved={async (ent) => {
+          await toggleSaveEntityInCloud(ent, true);
+        }}
       />
 
       <RegisterEntityModal
@@ -1215,13 +1721,20 @@ export default function App() {
 
       <OwnerAdminModal
         isOpen={isOwnerPortalOpen}
-        onClose={() => setIsOwnerPortalOpen(false)}
+        onClose={() => {
+          setIsOwnerPortalOpen(false);
+          setOwnerPortalInitialTab(null);
+          setOwnerPortalInitialSection('config');
+        }}
         user={authUser}
         isOwner={isOwner}
         isCloudSynced={isCloudSynced}
         siteConfig={siteConfig}
         entities={entities}
         availableTags={availableTags}
+        initialDisplayTab={ownerPortalInitialTab}
+        initialSection={ownerPortalInitialSection}
+        ageVerifications={ownerAgeVerifications}
         onSignInOwner={async () => {
           await signInWithGoogleOwner();
         }}
@@ -1243,6 +1756,15 @@ export default function App() {
         onAddTag={handleAddTag}
         onRenameTag={handleRenameTag}
         onDeleteTag={handleDeleteTag}
+        onReviewVerification={async (targetUid, decision, reply) => {
+          await reviewAgeVerificationInCloud(targetUid, decision, reply);
+        }}
+        onRedactVerificationProof={async (targetUid) => {
+          await redactAgeVerificationProofInCloud(targetUid);
+        }}
+        onDeleteVerification={async (targetUid) => {
+          await deleteAgeVerificationInCloud(targetUid);
+        }}
       />
 
       <GuideDocModal
@@ -1251,14 +1773,36 @@ export default function App() {
         guideDocUrl={siteConfig.guideDocUrl}
         aiStudioUrl={siteConfig.aiStudioUrl}
         isOwner={isOwner}
-        onOpenOwnerPortal={() => setIsOwnerPortalOpen(true)}
+        onOpenOwnerPortal={() => {
+          setOwnerPortalInitialSection('config');
+          setIsOwnerPortalOpen(true);
+        }}
       />
 
       <RealityCheckModal
         isOpen={isRealityCheckOpen}
-        onClose={(statusLabel) => {
-          setHumanityStatus(statusLabel);
-          setIsRealityCheckOpen(false);
+        onClose={() => setIsRealityCheckOpen(false)}
+        user={authUser}
+        isOwner={isOwner}
+        profile={passerbyProfile}
+        verificationRecord={ageVerificationRecord}
+        pendingInboxCount={pendingInboxCount}
+        onSignIn={async () => {
+          await signInWithGooglePasserby();
+        }}
+        onSubmitProof={async (draft) => {
+          await submitAgeVerificationProof(draft);
+        }}
+        onWithdrawRequest={async () => {
+          await withdrawAgeVerificationRequest();
+        }}
+        onEnterContaminated={() => {
+          setModeTab('CONTAMINATED // 18+');
+        }}
+        onOpenOwnerInbox={() => {
+          setOwnerPortalInitialTab(null);
+          setOwnerPortalInitialSection('inbox');
+          setIsOwnerPortalOpen(true);
         }}
       />
 

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Compass, Lock, Music, Palette, VolumeX } from 'lucide-react';
-import type { BgmPreset, RealityTheme, SiteConfig } from '../types';
+import { ArrowRight, Compass, Lock, Music, Palette, Pencil, User as UserIcon, VolumeX } from 'lucide-react';
+import type { BgmPreset, PasserbyProfile, RealityTheme, SiteConfig, SiteDisplaySlot } from '../types';
 import { BGM_TRACKS } from '../utils/bgmEngine';
 import { getDisplayImageStyle, sanitizeDisplayImageUrl } from '../utils/archiveLogic';
 import { WatchingSeraph } from './WatchingSeraph';
 import { EntityArtwork } from './EntityArtwork';
+import { PageBackgroundLayer } from './PageBackgroundLayer';
 
 interface MainGateScreenProps {
   siteConfig: SiteConfig;
@@ -16,7 +17,9 @@ interface MainGateScreenProps {
   onEnterArchive: (playMusic: boolean) => void;
   onOpen3DRealm: () => void;
   isOwner: boolean;
-  onOpenOwnerPortal: () => void;
+  passerbyProfile: PasserbyProfile | null;
+  onOpenPasserbyProfile: () => void;
+  onOpenOwnerPortal: (displayTab?: SiteDisplaySlot) => void;
 }
 
 const THEME_OPTIONS: Array<{ id: RealityTheme; label: string }> = [
@@ -35,9 +38,21 @@ export const MainGateScreen: React.FC<MainGateScreenProps> = ({
   onEnterArchive,
   onOpen3DRealm,
   isOwner,
+  passerbyProfile,
+  onOpenPasserbyProfile,
   onOpenOwnerPortal,
 }) => {
+  const [skyImgFailed, setSkyImgFailed] = useState(false);
   const [seraphImgFailed, setSeraphImgFailed] = useState(false);
+
+  const resolvedSkyImageUrl = sanitizeDisplayImageUrl(siteConfig.blueScreenSkyImageUrl);
+  const skyDisplayStyle = getDisplayImageStyle({
+    posX: siteConfig.blueScreenSkyPosX,
+    posY: siteConfig.blueScreenSkyPosY,
+    scale: siteConfig.blueScreenSkyScale,
+    fit: 'cover',
+  });
+
   const resolvedGateImageUrl =
     sanitizeDisplayImageUrl(siteConfig.gateDisplayImageUrl) ||
     '/src/assets/images/original_seraph_klein_lineart_1796485223900.jpg';
@@ -49,6 +64,10 @@ export const MainGateScreen: React.FC<MainGateScreenProps> = ({
   });
 
   useEffect(() => {
+    setSkyImgFailed(false);
+  }, [resolvedSkyImageUrl]);
+
+  useEffect(() => {
     setSeraphImgFailed(false);
   }, [resolvedGateImageUrl]);
 
@@ -57,6 +76,8 @@ export const MainGateScreen: React.FC<MainGateScreenProps> = ({
       className="min-h-screen denchuu-grid-bg text-[var(--text-main)] relative overflow-x-hidden flex flex-col justify-between"
       data-state="main-gate"
     >
+      <PageBackgroundLayer siteConfig={siteConfig} />
+
       {theme === 'midnight' && (
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-50 crt-scanlines" />
       )}
@@ -124,13 +145,23 @@ export const MainGateScreen: React.FC<MainGateScreenProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 font-tech text-xs shrink-0">
-            <span className="hidden md:inline text-[var(--text-muted)] tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 font-tech text-xs shrink-0">
+            <span className="hidden lg:inline text-[var(--text-muted)] tabular-nums">
               {entityCount} TẦN SỐ ĐÃ NIÊM PHONG
             </span>
             <button
               type="button"
-              onClick={onOpenOwnerPortal}
+              onClick={onOpenPasserbyProfile}
+              className="px-3 py-1.5 border-2 border-[var(--cobalt)] bg-[var(--bg-surface)] text-[var(--cobalt)] hover:bg-[var(--cobalt)] hover:text-white transition-colors font-pixel text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap max-w-[200px]"
+            >
+              <UserIcon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {passerbyProfile ? passerbyProfile.displayName : 'NGƯỜI SANG ĐƯỜNG'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenOwnerPortal()}
               className="px-3 py-1.5 border-2 border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-main)] hover:bg-[var(--cobalt)] hover:text-white transition-colors font-pixel text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -293,58 +324,115 @@ export const MainGateScreen: React.FC<MainGateScreenProps> = ({
               </div>
             </div>
 
-            {/* Right 5 Cols: Cobalt/Midnight Traffic Signage SVG + Original Seraph Plate */}
+            {/* Right 5 Cols: Editable Blue Screen Sky Frame + Original Seraph Plate */}
             <div className="lg:col-span-5 border-t-2 lg:border-t-0 lg:border-l-2 border-[var(--border)] bg-gradient-to-br from-[#002BFF] via-[#1D4ED8] to-[#070B19] p-5 flex flex-col justify-between gap-4 text-white">
-              <div className="flex items-center justify-between font-tech text-[10px] text-sky-200 border-b border-white/25 pb-2">
+              <div className="flex items-center justify-between gap-2 font-tech text-[10px] text-sky-200 border-b border-white/25 pb-2">
                 <span>BLUE SCREEN SKY // 04:44:00</span>
-                <span className="text-[#FF85A1] font-bold">✦ 6-WINGS SIGNAL</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenOwnerPortal('sky')}
+                      className="px-2 py-0.5 bg-white/15 hover:bg-white hover:text-[#002BFF] border border-white/40 text-white font-tech text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Pencil className="w-2.5 h-2.5" />
+                      <span>Sửa ảnh</span>
+                    </button>
+                  )}
+                  <span className="text-[#FF85A1] font-bold">✦ 6-WINGS SIGNAL</span>
+                </div>
               </div>
 
-              {/* Japanese Traffic Signs & Powerline Liquid-Chrome SVG from Prototype */}
-              <div className="border-2 border-white/40 bg-[#040712]/35 p-2">
-                <svg viewBox="0 0 320 220" className="w-full h-auto block" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="gateChrome" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#FFFFFF" />
-                      <stop offset="45%" stopColor="#94A3B8" />
-                      <stop offset="70%" stopColor="#002BFF" />
-                      <stop offset="100%" stopColor="#F8FAFC" />
-                    </linearGradient>
-                  </defs>
-                  <circle cx="230" cy="70" r="56" stroke="#FFFFFF" strokeWidth="1.5" strokeDasharray="5 4" fill="none" opacity="0.6" />
-                  <circle cx="230" cy="70" r="32" stroke="#38BDF8" strokeWidth="6" fill="none" opacity="0.8" />
-                  <line x1="230" y1="15" x2="230" y2="220" stroke="#070B19" strokeWidth="10" />
-                  <line x1="185" y1="45" x2="275" y2="45" stroke="#070B19" strokeWidth="5" />
-                  <line x1="195" y1="72" x2="265" y2="72" stroke="#070B19" strokeWidth="4" />
-                  <path d="M0 28 Q110 85 190 45 M0 55 Q120 110 270 45 M0 82 Q130 120 200 72" stroke="#E0F2FE" strokeWidth="1.4" fill="none" opacity="0.85" />
-                  <path d="M10 15 L140 5 L85 45 L160 65 L35 78 Z" fill="url(#gateChrome)" opacity="0.9" />
-                  <g transform="translate(86, 108)">
-                    <circle cx="0" cy="0" r="33" fill="#002BFF" stroke="#FFFFFF" strokeWidth="3.5" />
-                    <path d="M12 16 L12 -2 Q12 -10 2 -10 L-8 -10 L-8 -18 L-22 -6 L-8 6 L-8 -2 L2 -2 Q4 -2 4 0 L4 16 Z" fill="#FFFFFF" />
-                  </g>
-                  <g transform="translate(154, 80)">
-                    <circle cx="0" cy="0" r="20" fill="#002BFF" stroke="#E11D48" strokeWidth="6" />
-                    <line x1="-13" y1="-13" x2="13" y2="13" stroke="#E11D48" strokeWidth="5" />
-                  </g>
-                  <g transform="translate(148, 162)">
-                    <polygon points="0,-32 34,26 -34,26" fill="#002BFF" stroke="#FFFFFF" strokeWidth="3" strokeLinejoin="round" />
-                    <path d="M-15 6 Q0 -8 15 6 Q0 20 -15 6 Z" fill="#FFFFFF" />
-                    <circle cx="0" cy="6" r="4.5" fill="#002BFF" />
-                    <circle cx="0" cy="6" r="2" fill="#E11D48" />
-                  </g>
-                  <path d="M42 150 L45 162 L57 165 L45 168 L42 180 L39 168 L27 165 L39 162 Z" fill="#E11D48" />
-                  <path d="M280 120 L282 128 L290 130 L282 132 L280 140 L278 132 L270 130 L278 128 Z" fill="#E11D48" />
-                  <text x="14" y="206" fill="#FFFFFF" fontFamily="Noto Sans JP, sans-serif" fontWeight="900" fontSize="14">
-                    通行、標識につき。
-                  </text>
-                </svg>
+              {/* Editable Blue Screen Sky Image OR Default Liquid-Chrome Traffic Signage SVG */}
+              <div className="border-2 border-white/40 bg-[#040712]/35 overflow-hidden">
+                {resolvedSkyImageUrl && !skyImgFailed ? (
+                  <div className="relative aspect-[320/220] w-full overflow-hidden bg-[#070B19]">
+                    <div
+                      className="w-full h-full"
+                      style={{
+                        transform: skyDisplayStyle.transform,
+                        transformOrigin: skyDisplayStyle.transformOrigin,
+                      }}
+                    >
+                      <img
+                        src={resolvedSkyImageUrl}
+                        alt="Hình ảnh hiển thị Blue Screen Sky 04:44"
+                        referrerPolicy="no-referrer"
+                        onError={() => setSkyImgFailed(true)}
+                        style={{
+                          objectFit: skyDisplayStyle.objectFit,
+                          objectPosition: skyDisplayStyle.objectPosition,
+                        }}
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-[#040712]/85 via-[#040712]/40 to-transparent flex items-center justify-between font-tech text-[10px] text-white"
+                    >
+                      <span className="font-bold">通行、標識につき。</span>
+                      <span className="text-sky-200">BLUE SCREEN SKY</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-2">
+                    <svg viewBox="0 0 320 220" className="w-full h-auto block" aria-hidden="true">
+                      <defs>
+                        <linearGradient id="gateChrome" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0%" stopColor="#FFFFFF" />
+                          <stop offset="45%" stopColor="#94A3B8" />
+                          <stop offset="70%" stopColor="#002BFF" />
+                          <stop offset="100%" stopColor="#F8FAFC" />
+                        </linearGradient>
+                      </defs>
+                      <circle cx="230" cy="70" r="56" stroke="#FFFFFF" strokeWidth="1.5" strokeDasharray="5 4" fill="none" opacity="0.6" />
+                      <circle cx="230" cy="70" r="32" stroke="#38BDF8" strokeWidth="6" fill="none" opacity="0.8" />
+                      <line x1="230" y1="15" x2="230" y2="220" stroke="#070B19" strokeWidth="10" />
+                      <line x1="185" y1="45" x2="275" y2="45" stroke="#070B19" strokeWidth="5" />
+                      <line x1="195" y1="72" x2="265" y2="72" stroke="#070B19" strokeWidth="4" />
+                      <path d="M0 28 Q110 85 190 45 M0 55 Q120 110 270 45 M0 82 Q130 120 200 72" stroke="#E0F2FE" strokeWidth="1.4" fill="none" opacity="0.85" />
+                      <path d="M10 15 L140 5 L85 45 L160 65 L35 78 Z" fill="url(#gateChrome)" opacity="0.9" />
+                      <g transform="translate(86, 108)">
+                        <circle cx="0" cy="0" r="33" fill="#002BFF" stroke="#FFFFFF" strokeWidth="3.5" />
+                        <path d="M12 16 L12 -2 Q12 -10 2 -10 L-8 -10 L-8 -18 L-22 -6 L-8 6 L-8 -2 L2 -2 Q4 -2 4 0 L4 16 Z" fill="#FFFFFF" />
+                      </g>
+                      <g transform="translate(154, 80)">
+                        <circle cx="0" cy="0" r="20" fill="#002BFF" stroke="#E11D48" strokeWidth="6" />
+                        <line x1="-13" y1="-13" x2="13" y2="13" stroke="#E11D48" strokeWidth="5" />
+                      </g>
+                      <g transform="translate(148, 162)">
+                        <polygon points="0,-32 34,26 -34,26" fill="#002BFF" stroke="#FFFFFF" strokeWidth="3" strokeLinejoin="round" />
+                        <path d="M-15 6 Q0 -8 15 6 Q0 20 -15 6 Z" fill="#FFFFFF" />
+                        <circle cx="0" cy="6" r="4.5" fill="#002BFF" />
+                        <circle cx="0" cy="6" r="2" fill="#E11D48" />
+                      </g>
+                      <path d="M42 150 L45 162 L57 165 L45 168 L42 180 L39 168 L27 165 L39 162 Z" fill="#E11D48" />
+                      <path d="M280 120 L282 128 L290 130 L282 132 L280 140 L278 132 L270 130 L278 128 Z" fill="#E11D48" />
+                      <text x="14" y="206" fill="#FFFFFF" fontFamily="Noto Sans JP, sans-serif" fontWeight="900" fontSize="14">
+                        通行、標識につき。
+                      </text>
+                    </svg>
+                  </div>
+                )}
               </div>
 
               {/* Original Generated Artwork Preview Card */}
               <div className="border-2 border-white/60 bg-[#070B19] overflow-hidden">
-                <div className="px-2.5 py-1 bg-[#070B19] border-b border-white/25 font-tech text-[10px] flex items-center justify-between">
+                <div className="px-2.5 py-1 bg-[#070B19] border-b border-white/25 font-tech text-[10px] flex items-center justify-between gap-2">
                   <span className="text-sky-300">TƯ LIỆU QUAN TRẮC · CỘT ĐIỆN SỐ 00</span>
-                  <span className="text-[#E11D48]">✦</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenOwnerPortal('gate')}
+                        className="px-1.5 py-0.5 bg-white/10 hover:bg-white hover:text-[#002BFF] border border-white/30 text-white font-tech text-[9px] font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                        <span>Sửa ảnh</span>
+                      </button>
+                    )}
+                    <span className="text-[#E11D48]">✦</span>
+                  </div>
                 </div>
                 <div className="aspect-[16/9] overflow-hidden bg-[#070B19]">
                   {!seraphImgFailed ? (
@@ -387,7 +475,19 @@ export const MainGateScreen: React.FC<MainGateScreenProps> = ({
       <footer className="relative z-20 border-t-2 border-[var(--border)] bg-[var(--bg-surface)] py-3.5 px-4 font-tech text-[11px] text-[var(--text-muted)]">
         <div className="max-w-[1220px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>{siteConfig.footerNote}</span>
-          <span className="text-[var(--crimson)] font-bold">✦ 6-WINGS PROTOCOL · CHẾ ĐỘ XEM CÔNG KHAI</span>
+          <div className="flex flex-wrap items-center gap-3">
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => onOpenOwnerPortal('bg')}
+                className="px-2 py-0.5 border border-[var(--border)] text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)] font-tech text-[10px] font-bold inline-flex items-center gap-1 transition-colors"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Chỉnh Ảnh Nền</span>
+              </button>
+            )}
+            <span className="text-[var(--crimson)] font-bold">✦ 6-WINGS PROTOCOL · CHẾ ĐỘ XEM CÔNG KHAI</span>
+          </div>
         </div>
       </footer>
     </div>

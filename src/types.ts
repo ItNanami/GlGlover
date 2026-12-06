@@ -1,4 +1,7 @@
-export type EntityMode = 'VESSEL // 1:1' | 'LIMINAL // OPW';
+export type EntityMode =
+  | 'VESSEL // 1:1'
+  | 'LIMINAL // OPW'
+  | 'CONTAMINATED // 18+';
 
 export type AnomalyClass = 'Safe' | 'Euclid' | 'Seraphic';
 
@@ -95,6 +98,10 @@ export interface SiteConfig {
   customTags: string[];
   guideDocUrl?: string;
   aiStudioUrl?: string;
+  blueScreenSkyImageUrl?: string;
+  blueScreenSkyPosX?: number;
+  blueScreenSkyPosY?: number;
+  blueScreenSkyScale?: number;
   gateDisplayImageUrl?: string;
   gateDisplayPosX?: number;
   gateDisplayPosY?: number;
@@ -103,11 +110,120 @@ export interface SiteConfig {
   heroDisplayPosX?: number;
   heroDisplayPosY?: number;
   heroDisplayScale?: number;
+  pageBgImageUrl?: string;
+  pageBgPosX?: number;
+  pageBgPosY?: number;
+  pageBgScale?: number;
+  pageBgOpacity?: number;
+  pageBgBlur?: number;
+}
+
+export type SiteDisplaySlot = 'sky' | 'gate' | 'hero' | 'bg';
+
+export interface PasserbyProfile {
+  uid: string;
+  displayName: string;
+  callsign: string;
+  title?: string;
+  bio?: string;
+  avatarUrl?: string;
+  favoriteFrequency?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PasserbyProfileDraft {
+  displayName: string;
+  callsign: string;
+  title?: string;
+  bio?: string;
+  avatarUrl?: string;
+  favoriteFrequency?: string;
+}
+
+export interface SavedEntityRecord {
+  userId: string;
+  entityDocId: string;
+  entityDisplayId: string;
+  entityName: string;
+  createdAt: string;
+}
+
+export interface EntityComment {
+  id: string;
+  entityId: string;
+  userId: string;
+  authorName: string;
+  authorCallsign?: string;
+  authorTitle?: string;
+  authorAvatarUrl?: string;
+  isOwnerAuthor: boolean;
+  content: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type StabilizationStepKey = 'like' | 'save' | 'comment';
+
+export interface StabilizationState {
+  hasLiked: boolean;
+  hasSaved: boolean;
+  hasCommented: boolean;
+  completedSteps: number;
+  totalSteps: 1;
+  percent: number;
+  isStabilized: boolean;
+  missingSteps: StabilizationStepKey[];
+}
+
+export type FrequencyStabilityTier = 'unstable' | 'weak' | 'tuning' | 'stable' | 'peak';
+
+export interface EntityStabilitySummary {
+  likeCount: number;
+  hasLiked: boolean;
+}
+
+export interface FrequencyStabilityMetric {
+  likeCount: number;
+  hasLiked: boolean;
+  targetLikes: number;
+  percent: number;
+  filledSegments: number;
+  tier: FrequencyStabilityTier;
+  tierLabel: string;
+  isMaxed: boolean;
+}
+
+export type AgeVerificationStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export interface AgeVerificationRequest {
+  userId: string;
+  requesterName: string;
+  requesterCallsign: string;
+  declaredBirthYear?: number;
+  note?: string;
+  proofImageUrl?: string;
+  status: Exclude<AgeVerificationStatus, 'none'>;
+  ownerReply?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  submittedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgeVerificationSubmissionDraft {
+  requesterName: string;
+  requesterCallsign: string;
+  declaredBirthYear?: number | string;
+  note?: string;
+  proofImageUrl: string;
 }
 
 export interface FilterCriteria {
-  modeTab: 'ALL' | EntityMode;
+  modeTab: 'ALL' | EntityMode | 'SAVED';
   anomalyFilter?: AnomalyClass | null;
   searchQuery: string;
   selectedTags: string[];
+  savedDisplayIds?: string[];
 }

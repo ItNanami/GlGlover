@@ -4,6 +4,7 @@ import {
   Check,
   CloudUpload,
   Image as ImageIcon,
+  Inbox,
   Link2,
   Loader2,
   Lock,
@@ -16,11 +17,24 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { BgmPreset, Entity, RealityTheme, SiteConfig } from '../types';
+import type {
+  AgeVerificationRequest,
+  BgmPreset,
+  Entity,
+  RealityTheme,
+  SiteConfig,
+  SiteDisplaySlot,
+} from '../types';
 import { BGM_TRACKS } from '../utils/bgmEngine';
-import { DEFAULT_DISPLAY_SETTINGS, validateSiteLinks } from '../utils/archiveLogic';
+import {
+  DEFAULT_DISPLAY_SETTINGS,
+  DEFAULT_PAGE_BG_SETTINGS,
+  normalizePageBgSettings,
+  validateSiteLinks,
+} from '../utils/archiveLogic';
 import { compressImageFileToDataUrl, estimateDataUrlKb } from '../utils/imageUpload';
 import { DisplayImageEditor } from './DisplayImageEditor';
+import { OwnerVerificationInbox } from './OwnerVerificationInbox';
 import { TagManagerPanel } from './TagManagerPanel';
 
 const SITE_DISPLAY_PRESETS: Array<{ label: string; url: string }> = [
@@ -61,6 +75,9 @@ interface OwnerAdminModalProps {
   siteConfig: SiteConfig;
   entities: Entity[];
   availableTags: string[];
+  initialDisplayTab?: SiteDisplaySlot | null;
+  initialSection?: 'config' | 'inbox';
+  ageVerifications: AgeVerificationRequest[];
   onSignInOwner: () => Promise<void>;
   onSignOutOwner: () => Promise<void>;
   onSaveSiteConfig: (nextConfig: SiteConfig) => Promise<void>;
@@ -69,6 +86,13 @@ interface OwnerAdminModalProps {
   onAddTag: (rawTag: string) => Promise<void>;
   onRenameTag: (oldTag: string, newRawTag: string) => Promise<void>;
   onDeleteTag: (tag: string) => Promise<void>;
+  onReviewVerification: (
+    targetUserId: string,
+    decision: 'approved' | 'rejected' | 'pending',
+    ownerReply?: string
+  ) => Promise<void>;
+  onRedactVerificationProof: (targetUserId: string) => Promise<void>;
+  onDeleteVerification: (targetUserId: string) => Promise<void>;
 }
 
 export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
@@ -80,6 +104,9 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
   siteConfig,
   entities,
   availableTags,
+  initialDisplayTab,
+  initialSection = 'config',
+  ageVerifications,
   onSignInOwner,
   onSignOutOwner,
   onSaveSiteConfig,
@@ -88,18 +115,31 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
   onAddTag,
   onRenameTag,
   onDeleteTag,
+  onReviewVerification,
+  onRedactVerificationProof,
+  onDeleteVerification,
 }) => {
   const [draft, setDraft] = useState<SiteConfig>(siteConfig);
-  const [activeDisplayTab, setActiveDisplayTab] = useState<'gate' | 'hero'>('gate');
+  const [activeSection, setActiveSection] = useState<'config' | 'inbox'>(initialSection);
+  const [activeDisplayTab, setActiveDisplayTab] = useState<SiteDisplaySlot>('sky');
   const [linkErrors, setLinkErrors] = useState<Record<string, string>>({});
   const [isBusy, setIsBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [uploadingSlot, setUploadingSlot] = useState<'gate' | 'hero' | null>(null);
-  const [uploadSlotError, setUploadSlotError] = useState<{ gate?: string; hero?: string }>({});
-  const [uploadSlotInfo, setUploadSlotInfo] = useState<{ gate?: string; hero?: string }>({});
+  const [uploadingSlot, setUploadingSlot] = useState<SiteDisplaySlot | null>(null);
+  const [uploadSlotError, setUploadSlotError] = useState<
+    Partial<Record<SiteDisplaySlot, string>>
+  >({});
+  const [uploadSlotInfo, setUploadSlotInfo] = useState<
+    Partial<Record<SiteDisplaySlot, string>>
+  >({});
+  const skyFileInputRef = useRef<HTMLInputElement | null>(null);
   const gateFileInputRef = useRef<HTMLInputElement | null>(null);
   const heroFileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const displayEditorSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const pendingInboxCount = ageVerifications.filter((r) => r.status === 'pending').length;
 
   useEffect(() => {
     if (isOpen) {
@@ -107,16 +147,25 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
       setLinkErrors({});
       setUploadSlotError({});
       setUploadSlotInfo({});
+      if (initialDisplayTab) {
+        setActiveSection('config');
+        setActiveDisplayTab(initialDisplayTab);
+        window.setTimeout(() => {
+          displayEditorSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      } else {
+        setActiveSection(initialSection);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, initialDisplayTab, initialSection]);
 
   useEffect(() => {
     setDraft((prev) => ({ ...prev, customTags: siteConfig.customTags }));
   }, [siteConfig.customTags]);
 
   const handleUploadSiteImage = async (
-    slot: 'gate' | 'hero',
+    slot: SiteDisplaySlot,
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = e.target.files?.[0];
@@ -126,21 +175,32 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
     setUploadSlotInfo((prev) => ({ ...prev, [slot]: undefined }));
     try {
       const result = await compressImageFileToDataUrl(file, {
-        maxWidth: 1280,
-        maxHeight: 800,
-        maxChars: 280000,
+        maxWidth: slot === 'bg' ? 1600 : 1280,
+        maxHeight: slot === 'bg' ? 1000 : 800,
+        maxChars: 210000,
       });
-      if (slot === 'gate') {
+      if (slot === 'sky') {
+        setDraft((prev) => ({ ...prev, blueScreenSkyImageUrl: result.dataUrl }));
+      } else if (slot === 'gate') {
         setDraft((prev) => ({ ...prev, gateDisplayImageUrl: result.dataUrl }));
-      } else {
+      } else if (slot === 'hero') {
         setDraft((prev) => ({ ...prev, heroDisplayImageUrl: result.dataUrl }));
+      } else {
+        setDraft((prev) => ({ ...prev, pageBgImageUrl: result.dataUrl }));
       }
       setUploadSlotInfo((prev) => ({
         ...prev,
         [slot]: `Đã tải & tối ưu ảnh từ máy (${result.kb} KB · ${result.width}×${result.height}) — bấm "Lưu Cấu Hình Công Khai" để áp dụng.`,
       }));
       setLinkErrors((prev) => {
-        const key = slot === 'gate' ? 'gateDisplayImageUrl' : 'heroDisplayImageUrl';
+        const key =
+          slot === 'sky'
+            ? 'blueScreenSkyImageUrl'
+            : slot === 'gate'
+              ? 'gateDisplayImageUrl'
+              : slot === 'hero'
+                ? 'heroDisplayImageUrl'
+                : 'pageBgImageUrl';
         if (!prev[key]) return prev;
         const next = { ...prev };
         delete next[key];
@@ -375,11 +435,77 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                     <CloudUpload className="w-3.5 h-3.5 text-[#60A5FA]" />
                     <span>Đồng Bộ 8 Hồ Sơ Gốc Lên Đám Mây</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection('config');
+                      setActiveDisplayTab('bg');
+                      window.setTimeout(() => {
+                        displayEditorSectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }, 40);
+                    }}
+                    className="px-3.5 py-2 border-2 border-[#002BFF] text-[#002BFF] dark:text-[#93C5FD] bg-white dark:bg-[#080E22] font-sans text-xs font-bold hover:bg-[#002BFF] hover:text-white inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>Đổi Ảnh Nền Toàn Trang</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Site Configuration Editor */}
-              <form onSubmit={handleSaveConfig} className="space-y-4">
+              {/* Owner Top-Level Section Tabs: Verification Inbox vs Site Configuration */}
+              <div className="flex flex-wrap gap-2 border-b-2 border-[#070B19] dark:border-slate-700 pb-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('inbox')}
+                  className={`px-3.5 py-2 font-pixel text-xs sm:text-sm font-bold border-2 inline-flex items-center gap-1.5 transition-all ${
+                    activeSection === 'inbox'
+                      ? 'bg-[#E11D48] text-white border-[#070B19] shadow-[3px_3px_0px_#070B19]'
+                      : 'bg-white dark:bg-[#050814] text-[#070B19] dark:text-slate-200 border-[#070B19] dark:border-slate-700 hover:border-[#E11D48]'
+                  }`}
+                >
+                  <Inbox className="w-4 h-4" />
+                  <span>HÒM THƯ XÁC MINH 18+</span>
+                  <span
+                    className={`px-1.5 py-0.5 font-tech text-[10px] font-bold ${
+                      pendingInboxCount > 0
+                        ? activeSection === 'inbox'
+                          ? 'bg-[#070B19] text-[#FFE4E6]'
+                          : 'bg-[#E11D48] text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {pendingInboxCount} chờ
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('config')}
+                  className={`px-3.5 py-2 font-pixel text-xs sm:text-sm font-bold border-2 inline-flex items-center gap-1.5 transition-all ${
+                    activeSection === 'config'
+                      ? 'bg-[#002BFF] text-white border-[#070B19] shadow-[3px_3px_0px_#070B19]'
+                      : 'bg-white dark:bg-[#050814] text-[#070B19] dark:text-slate-200 border-[#070B19] dark:border-slate-700 hover:border-[#002BFF]'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>CẤU HÌNH, NHÃN &amp; ẢNH DISPLAY</span>
+                </button>
+              </div>
+
+              {activeSection === 'inbox' ? (
+                <OwnerVerificationInbox
+                  requests={ageVerifications}
+                  onReview={onReviewVerification}
+                  onRedactProof={onRedactVerificationProof}
+                  onDeleteRequest={onDeleteVerification}
+                />
+              ) : (
+                /* Site Configuration Editor */
+                <form onSubmit={handleSaveConfig} className="space-y-4">
                 {/* Admin Guide Google Docs & Default Google AI Studio Links */}
                 <div className="p-4 border-2 border-[#002BFF] bg-[#F8FAFC] dark:bg-[#050814] space-y-3">
                   <div className="flex items-center gap-2 font-pixel text-base font-bold text-[#002BFF] dark:text-[#60A5FA]">
@@ -436,15 +562,29 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                   </div>
                 </div>
 
-                {/* Site Display Images Editor (Gate & Main Archive Hero) */}
-                <div className="p-4 border-2 border-[#070B19] dark:border-[#38BDF8] bg-[#F8FAFC] dark:bg-[#050814] space-y-3.5">
+                {/* Site Display Images & Page Background Editor */}
+                <div
+                  ref={displayEditorSectionRef}
+                  className="p-4 border-2 border-[#070B19] dark:border-[#38BDF8] bg-[#F8FAFC] dark:bg-[#050814] space-y-3.5"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 font-pixel text-base font-bold text-[#002BFF] dark:text-[#60A5FA]">
                       <ImageIcon className="w-4 h-4 text-[#E11D48]" />
-                      <span>Chỉnh Sửa Ảnh Display Trang Chủ (Cổng Vào &amp; Đại Sảnh)</span>
+                      <span>Chỉnh Sửa Ảnh Display &amp; Nền Toàn Trang</span>
                     </div>
 
-                    <div className="inline-flex border border-[#070B19] dark:border-slate-700 bg-white dark:bg-[#080E22]">
+                    <div className="inline-flex flex-wrap border border-[#070B19] dark:border-slate-700 bg-white dark:bg-[#080E22]">
+                      <button
+                        type="button"
+                        onClick={() => setActiveDisplayTab('sky')}
+                        className={`px-2.5 py-1 font-tech text-[11px] font-bold transition-colors ${
+                          activeDisplayTab === 'sky'
+                            ? 'bg-[#002BFF] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-[#002BFF]'
+                        }`}
+                      >
+                        Blue Screen Sky
+                      </button>
                       <button
                         type="button"
                         onClick={() => setActiveDisplayTab('gate')}
@@ -454,7 +594,7 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                             : 'text-slate-600 dark:text-slate-300 hover:text-[#002BFF]'
                         }`}
                       >
-                        Ảnh Cổng Vào 04:44
+                        Tư Liệu Cổng 00
                       </button>
                       <button
                         type="button"
@@ -467,10 +607,175 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                       >
                         Ảnh Đại Sảnh
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveDisplayTab('bg')}
+                        className={`px-2.5 py-1 font-tech text-[11px] font-bold transition-colors ${
+                          activeDisplayTab === 'bg'
+                            ? 'bg-[#002BFF] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-[#002BFF]'
+                        }`}
+                      >
+                        Nền Toàn Trang
+                      </button>
                     </div>
                   </div>
 
-                  {activeDisplayTab === 'gate' ? (
+                  {activeDisplayTab === 'sky' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                      <div className="md:col-span-6 space-y-2.5">
+                        <div>
+                          <label
+                            htmlFor="cfg-sky-display-url"
+                            className="block font-sans text-xs font-bold mb-1"
+                          >
+                            Link Ảnh Khung BLUE SCREEN SKY // 04:44:00 (Để trống dùng SVG mặc định)
+                          </label>
+                          <input
+                            id="cfg-sky-display-url"
+                            type="text"
+                            value={
+                              draft.blueScreenSkyImageUrl?.startsWith('data:')
+                                ? ''
+                                : draft.blueScreenSkyImageUrl || ''
+                            }
+                            onChange={(e) => {
+                              setDraft({ ...draft, blueScreenSkyImageUrl: e.target.value });
+                              setUploadSlotInfo((prev) => ({ ...prev, sky: undefined }));
+                              setUploadSlotError((prev) => ({ ...prev, sky: undefined }));
+                            }}
+                            placeholder={
+                              draft.blueScreenSkyImageUrl?.startsWith('data:')
+                                ? 'Đang dùng ảnh tải từ máy (dán URL để thay thế)'
+                                : 'https://... hoặc tải ảnh từ máy bên dưới'
+                            }
+                            className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                          />
+                          {linkErrors.blueScreenSkyImageUrl && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {linkErrors.blueScreenSkyImageUrl}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            disabled={uploadingSlot === 'sky'}
+                            onClick={() => skyFileInputRef.current?.click()}
+                            className="w-full py-2 px-3 border-2 border-dashed border-[#002BFF] text-[#002BFF] dark:text-[#60A5FA] bg-white dark:bg-[#080E22] font-sans text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#002BFF]/5 disabled:opacity-60 transition-colors"
+                          >
+                            {uploadingSlot === 'sky' ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Đang nén &amp; xử lý ảnh...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>Tải Ảnh Blue Screen Sky Từ Máy (JPG / PNG / WebP / GIF)</span>
+                              </>
+                            )}
+                          </button>
+                          <input
+                            ref={skyFileInputRef}
+                            id="cfg-sky-display-file"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => handleUploadSiteImage('sky', e)}
+                            className="hidden"
+                          />
+                          {uploadSlotError.sky && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {uploadSlotError.sky}
+                            </p>
+                          )}
+                          {draft.blueScreenSkyImageUrl?.startsWith('data:image/') && (
+                            <div className="mt-1.5 p-2 bg-blue-50 dark:bg-blue-950/40 border border-[#002BFF]/50 flex items-start gap-1.5 text-[11px] font-sans text-[#002BFF] dark:text-[#93C5FD]">
+                              <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span>
+                                {uploadSlotInfo.sky ||
+                                  `Đang dùng ảnh tải từ máy (${estimateDataUrlKb(draft.blueScreenSkyImageUrl)} KB).`}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <span className="block font-sans text-[11px] font-bold mb-1 text-slate-600 dark:text-slate-300">
+                            Chọn Nhanh Từ Kho Tranh Nguyên Bản:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {SITE_DISPLAY_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => {
+                                  setDraft({ ...draft, blueScreenSkyImageUrl: preset.url });
+                                  setUploadSlotInfo((prev) => ({ ...prev, sky: undefined }));
+                                  setUploadSlotError((prev) => ({ ...prev, sky: undefined }));
+                                }}
+                                className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] hover:border-[#002BFF] truncate"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraft({
+                              ...draft,
+                              blueScreenSkyImageUrl: '',
+                              blueScreenSkyPosX: DEFAULT_DISPLAY_SETTINGS.posX,
+                              blueScreenSkyPosY: DEFAULT_DISPLAY_SETTINGS.posY,
+                              blueScreenSkyScale: DEFAULT_DISPLAY_SETTINGS.scale,
+                            });
+                            setUploadSlotInfo((prev) => ({ ...prev, sky: undefined }));
+                            setUploadSlotError((prev) => ({ ...prev, sky: undefined }));
+                          }}
+                          className="px-2.5 py-1.5 border border-[#E11D48]/60 text-[#E11D48] font-tech text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#E11D48] hover:text-white transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Dùng Đồ Họa Biển Báo SVG Mặc Định</span>
+                        </button>
+                      </div>
+
+                      <div className="md:col-span-6">
+                        <DisplayImageEditor
+                          imageUrl={draft.blueScreenSkyImageUrl?.trim() || undefined}
+                          name="Blue Screen Sky // 04:44"
+                          entityId="SKY-00"
+                          posX={draft.blueScreenSkyPosX}
+                          posY={draft.blueScreenSkyPosY}
+                          scale={draft.blueScreenSkyScale}
+                          showFitToggle={false}
+                          aspectClass="aspect-[320/220]"
+                          idPrefix="sky-display"
+                          emptyFallback={
+                            <div className="w-full h-full bg-gradient-to-br from-[#002BFF] via-[#1D4ED8] to-[#070B19] flex flex-col items-center justify-center p-4 text-center text-white">
+                              <span className="font-pixel text-sm font-bold text-sky-200">
+                                ĐANG DÙNG BIỂN BÁO SVG MẶC ĐỊNH
+                              </span>
+                              <span className="font-tech text-[10px] text-white/75 mt-1">
+                                Tải ảnh từ máy, dán link https:// hoặc chọn tranh mẫu bên trái để đổi ảnh khung BLUE SCREEN SKY.
+                              </span>
+                            </div>
+                          }
+                          onChange={(next) =>
+                            setDraft({
+                              ...draft,
+                              blueScreenSkyPosX: next.posX,
+                              blueScreenSkyPosY: next.posY,
+                              blueScreenSkyScale: next.scale,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : activeDisplayTab === 'gate' ? (
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                       <div className="md:col-span-6 space-y-2.5">
                         <div>
@@ -614,7 +919,7 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                         />
                       </div>
                     </div>
-                  ) : (
+                  ) : activeDisplayTab === 'hero' ? (
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                       <div className="md:col-span-6 space-y-2.5">
                         <div>
@@ -766,6 +1071,237 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                             })
                           }
                         />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                      <div className="md:col-span-6 space-y-2.5">
+                        <div>
+                          <label
+                            htmlFor="cfg-bg-display-url"
+                            className="block font-sans text-xs font-bold mb-1"
+                          >
+                            Link Ảnh Nền Toàn Trang (Hiển thị phía sau Cổng Vào &amp; Đại Sảnh)
+                          </label>
+                          <input
+                            id="cfg-bg-display-url"
+                            type="text"
+                            value={
+                              draft.pageBgImageUrl?.startsWith('data:')
+                                ? ''
+                                : draft.pageBgImageUrl || ''
+                            }
+                            onChange={(e) => {
+                              setDraft({ ...draft, pageBgImageUrl: e.target.value });
+                              setUploadSlotInfo((prev) => ({ ...prev, bg: undefined }));
+                              setUploadSlotError((prev) => ({ ...prev, bg: undefined }));
+                            }}
+                            placeholder={
+                              draft.pageBgImageUrl?.startsWith('data:')
+                                ? 'Đang dùng ảnh nền tải từ máy (dán URL để thay thế)'
+                                : 'https://... hoặc tải ảnh nền từ máy bên dưới'
+                            }
+                            className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                          />
+                          {linkErrors.pageBgImageUrl && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {linkErrors.pageBgImageUrl}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <button
+                            type="button"
+                            disabled={uploadingSlot === 'bg'}
+                            onClick={() => bgFileInputRef.current?.click()}
+                            className="w-full py-2 px-3 border-2 border-dashed border-[#002BFF] text-[#002BFF] dark:text-[#60A5FA] bg-white dark:bg-[#080E22] font-sans text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#002BFF]/5 disabled:opacity-60 transition-colors"
+                          >
+                            {uploadingSlot === 'bg' ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>Đang nén &amp; xử lý ảnh nền...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>Tải Ảnh Nền Từ Máy (JPG / PNG / WebP / GIF)</span>
+                              </>
+                            )}
+                          </button>
+                          <input
+                            ref={bgFileInputRef}
+                            id="cfg-bg-display-file"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => handleUploadSiteImage('bg', e)}
+                            className="hidden"
+                          />
+                          {uploadSlotError.bg && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {uploadSlotError.bg}
+                            </p>
+                          )}
+                          {draft.pageBgImageUrl?.startsWith('data:image/') && (
+                            <div className="mt-1.5 p-2 bg-blue-50 dark:bg-blue-950/40 border border-[#002BFF]/50 flex items-start gap-1.5 text-[11px] font-sans text-[#002BFF] dark:text-[#93C5FD]">
+                              <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <span>
+                                {uploadSlotInfo.bg ||
+                                  `Đang dùng ảnh nền tải từ máy (${estimateDataUrlKb(draft.pageBgImageUrl)} KB).`}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Opacity & Blur Sliders */}
+                        {(() => {
+                          const bgNorm = normalizePageBgSettings({
+                            posX: draft.pageBgPosX,
+                            posY: draft.pageBgPosY,
+                            scale: draft.pageBgScale,
+                            opacity: draft.pageBgOpacity,
+                            blur: draft.pageBgBlur,
+                          });
+                          return (
+                            <div className="p-2.5 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] space-y-2.5">
+                              <div>
+                                <div className="flex items-center justify-between font-tech text-[11px] mb-1">
+                                  <label
+                                    htmlFor="cfg-bg-opacity"
+                                    className="font-bold text-slate-700 dark:text-slate-200"
+                                  >
+                                    Độ Rõ Ảnh Nền (Opacity)
+                                  </label>
+                                  <span className="text-[#002BFF] dark:text-[#60A5FA] font-bold">
+                                    {bgNorm.opacity}%
+                                  </span>
+                                </div>
+                                <input
+                                  id="cfg-bg-opacity"
+                                  type="range"
+                                  min={10}
+                                  max={100}
+                                  step={1}
+                                  value={bgNorm.opacity}
+                                  onChange={(e) =>
+                                    setDraft({
+                                      ...draft,
+                                      pageBgOpacity: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-[#002BFF]"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex items-center justify-between font-tech text-[11px] mb-1">
+                                  <label
+                                    htmlFor="cfg-bg-blur"
+                                    className="font-bold text-slate-700 dark:text-slate-200"
+                                  >
+                                    Độ Mờ Nền (Blur)
+                                  </label>
+                                  <span className="text-[#002BFF] dark:text-[#60A5FA] font-bold">
+                                    {bgNorm.blur}px
+                                  </span>
+                                </div>
+                                <input
+                                  id="cfg-bg-blur"
+                                  type="range"
+                                  min={0}
+                                  max={16}
+                                  step={1}
+                                  value={bgNorm.blur}
+                                  onChange={(e) =>
+                                    setDraft({
+                                      ...draft,
+                                      pageBgBlur: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-[#002BFF]"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        <div>
+                          <span className="block font-sans text-[11px] font-bold mb-1 text-slate-600 dark:text-slate-300">
+                            Chọn Nhanh Từ Kho Tranh Nguyên Bản:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {SITE_DISPLAY_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => {
+                                  setDraft({ ...draft, pageBgImageUrl: preset.url });
+                                  setUploadSlotInfo((prev) => ({ ...prev, bg: undefined }));
+                                  setUploadSlotError((prev) => ({ ...prev, bg: undefined }));
+                                }}
+                                className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] hover:border-[#002BFF] truncate"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraft({
+                              ...draft,
+                              pageBgImageUrl: '',
+                              pageBgPosX: DEFAULT_PAGE_BG_SETTINGS.posX,
+                              pageBgPosY: DEFAULT_PAGE_BG_SETTINGS.posY,
+                              pageBgScale: DEFAULT_PAGE_BG_SETTINGS.scale,
+                              pageBgOpacity: DEFAULT_PAGE_BG_SETTINGS.opacity,
+                              pageBgBlur: DEFAULT_PAGE_BG_SETTINGS.blur,
+                            });
+                            setUploadSlotInfo((prev) => ({ ...prev, bg: undefined }));
+                            setUploadSlotError((prev) => ({ ...prev, bg: undefined }));
+                          }}
+                          className="px-2.5 py-1.5 border border-[#E11D48]/60 text-[#E11D48] font-tech text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#E11D48] hover:text-white transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Dùng Nền Lưới Mặc Định</span>
+                        </button>
+                      </div>
+
+                      <div className="md:col-span-6 space-y-2">
+                        <DisplayImageEditor
+                          imageUrl={draft.pageBgImageUrl?.trim() || undefined}
+                          name="Ảnh Nền Toàn Trang"
+                          entityId="PAGE-BG"
+                          posX={draft.pageBgPosX}
+                          posY={draft.pageBgPosY}
+                          scale={draft.pageBgScale}
+                          showFitToggle={false}
+                          aspectClass="aspect-[16/9]"
+                          idPrefix="page-bg"
+                          emptyFallback={
+                            <div className="w-full h-full denchuu-grid-bg flex flex-col items-center justify-center p-4 text-center">
+                              <span className="font-pixel text-sm font-bold text-[#002BFF] dark:text-[#60A5FA]">
+                                ĐANG DÙNG NỀN LƯỚI MẶC ĐỊNH
+                              </span>
+                              <span className="font-tech text-[10px] text-slate-600 dark:text-slate-300 mt-1">
+                                Tải ảnh từ máy, dán link https:// hoặc chọn tranh mẫu bên trái để đặt làm nền tổng phía sau web.
+                              </span>
+                            </div>
+                          }
+                          onChange={(next) =>
+                            setDraft({
+                              ...draft,
+                              pageBgPosX: next.posX,
+                              pageBgPosY: next.posY,
+                              pageBgScale: next.scale,
+                            })
+                          }
+                        />
+                        <p className="font-tech text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          Ảnh nền cố định phía sau Cổng Vào &amp; Đại Sảnh · Kéo khung ảnh trên để căn vị trí, điều chỉnh Độ Rõ &amp; Độ Mờ rồi bấm Lưu Cấu Hình Công Khai.
+                        </p>
                       </div>
                     </div>
                   )}
@@ -967,7 +1503,8 @@ export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
                     <span>Lưu Cấu Hình Công Khai</span>
                   </button>
                 </div>
-              </form>
+                </form>
+              )}
             </>
           )}
 

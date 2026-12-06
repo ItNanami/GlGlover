@@ -120,7 +120,13 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
     if (source) {
       setName(source.name || '');
       setJpSubtitle(source.jpSubtitle || '');
-      setMode(source.mode === 'LIMINAL // OPW' ? 'LIMINAL // OPW' : 'VESSEL // 1:1');
+      setMode(
+        source.mode === 'CONTAMINATED // 18+'
+          ? 'CONTAMINATED // 18+'
+          : source.mode === 'LIMINAL // OPW'
+            ? 'LIMINAL // OPW'
+            : 'VESSEL // 1:1'
+      );
       setAnomalyClass(
         source.anomalyClass === 'Safe' ||
           source.anomalyClass === 'Euclid' ||
@@ -395,7 +401,13 @@ export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
                   >
                     <option value="VESSEL // 1:1">Tần Số Đơn · Dư Ảnh (SOLO ECHO // 単一波長)</option>
                     <option value="LIMINAL // OPW">Vùng Nhiễu Sóng · Mộng Cảnh Mở (GLITCH REALM // 異常領域)</option>
+                    <option value="CONTAMINATED // 18+">☣ Tần Số Ô Nhiễm · Cấm Khu 18+ (CONTAMINATED // 汚染波長)</option>
                   </select>
+                  {mode === 'CONTAMINATED // 18+' && (
+                    <p className="mt-1 text-[11px] font-sans text-[#E11D48] font-semibold">
+                      Hồ sơ này sẽ được cách ly trong kho bảo mật 18+ — chỉ Chủ Quán và tài khoản đã được duyệt minh chứng mới đọc được.
+                    </p>
+                  )}
                 </div>
 
                 <div>

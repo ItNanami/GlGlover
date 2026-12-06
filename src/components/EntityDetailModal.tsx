@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -8,24 +8,44 @@ import {
   Eye,
   EyeOff,
   Link2,
+  Lock,
   Pencil,
   Trash2,
 } from 'lucide-react';
-import type { Entity } from '../types';
+import type { User } from 'firebase/auth';
+import type { Entity, EntityComment, PasserbyProfile } from '../types';
 import {
+  buildDefaultPasserbyProfile,
+  canUnlockEntityAiStudioLink,
+  computeStabilizationState,
   formatAnomalyLabel,
   formatModeShortBadge,
   formatModeSubLabel,
   sanitizeHttpsUrl,
 } from '../utils/archiveLogic';
+import {
+  addEntityCommentToCloud,
+  deleteEntityCommentFromCloud,
+  fetchEntityLikeCount,
+  subscribeEntityEngagement,
+  toggleEntityLikeInCloud,
+} from '../services/firebase';
 import { EntityArtwork } from './EntityArtwork';
+import { FrequencyStabilizationPanel } from './FrequencyStabilizationPanel';
 
 interface EntityDetailModalProps {
   entity: Entity | null;
   onClose: () => void;
+  user: User | null;
   isOwner: boolean;
+  passerbyProfile: PasserbyProfile | null;
+  isSaved: boolean;
   siteGuideDocUrl?: string;
   siteAiStudioUrl?: string;
+  onSignInPasserby: () => Promise<void>;
+  onOpenPasserbyProfile: () => void;
+  onToggleSaveEntity: (entity: Entity, currentlySaved: boolean) => Promise<void>;
+  onLikeChange?: (entityId: string, hasLiked: boolean, likeCount: number) => void;
   onEditEntity: (entity: Entity) => void;
   onDeleteEntity: (entity: Entity) => Promise<void>;
 }
@@ -33,9 +53,16 @@ interface EntityDetailModalProps {
 export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
   entity,
   onClose,
+  user,
   isOwner,
+  passerbyProfile,
+  isSaved,
   siteGuideDocUrl,
   siteAiStudioUrl,
+  onSignInPasserby,
+  onOpenPasserbyProfile,
+  onToggleSaveEntity,
+  onLikeChange,
   onEditEntity,
   onDeleteEntity,
 }) => {
@@ -46,6 +73,12 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [likeCount, setLikeCount] = useState(0);
+  const [hasLiked, setHasLiked] = useState(false);
+  const [comments, setComments] = useState<EntityComment[]>([]);
+  const [highlightLockNotice, setHighlightLockNotice] = useState(false);
+  const stabilizationRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!entity) return;
     setCopiedType(null);
@@ -53,11 +86,40 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
     setShowSecretThought(false);
     setConfirmDelete(false);
     setDeleteError(null);
-  }, [entity]);
+    setHighlightLockNotice(false);
+    setLikeCount(0);
+    setHasLiked(false);
+    setComments([]);
+
+    const unsub = subscribeEntityEngagement(
+      entity.id,
+      user?.uid ?? null,
+      {
+        onLikeCount: setLikeCount,
+        onUserLiked: setHasLiked,
+        onComments: setComments,
+      },
+      entity.mode
+    );
+
+    return () => unsub();
+  }, [entity, user?.uid]);
 
   if (!entity) return null;
 
+  const hasCommented = Boolean(user && comments.some((c) => c.userId === user.uid));
+  const stabilization = computeStabilizationState({
+    hasLiked,
+    hasSaved: isSaved,
+    hasCommented,
+  });
+  const isAiStudioLinkUnlocked = canUnlockEntityAiStudioLink({
+    isOwner,
+    stabilization,
+  });
+
   const isLiminal = entity.mode === 'LIMINAL // OPW';
+  const isContaminated = entity.mode === 'CONTAMINATED // 18+';
   const charAiStudioUrl = sanitizeHttpsUrl(entity.aiStudioUrl);
   const fallbackAiStudioUrl = sanitizeHttpsUrl(siteAiStudioUrl);
   const resolvedAiStudioUrl = charAiStudioUrl || fallbackAiStudioUrl;
@@ -82,9 +144,43 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
 
   const handleTriggerAiStudioLink = async () => {
     setActiveLinkPanel('aiStudio');
+    if (!isAiStudioLinkUnlocked) {
+      setHighlightLockNotice(true);
+      window.setTimeout(() => {
+        stabilizationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 40);
+      return;
+    }
     if (resolvedAiStudioUrl) {
       await handleCopyText(resolvedAiStudioUrl, 'aiStudio');
     }
+  };
+
+  const handleToggleLike = async () => {
+    const nextLiked = await toggleEntityLikeInCloud(entity.id, hasLiked, entity.mode);
+    const optimisticCount = Math.max(0, likeCount + (nextLiked ? 1 : -1));
+    setHasLiked(nextLiked);
+    setLikeCount(optimisticCount);
+    onLikeChange?.(entity.id, nextLiked, optimisticCount);
+    const freshCount = await fetchEntityLikeCount(entity.id, entity.mode);
+    const syncedCount = nextLiked ? Math.max(1, freshCount) : freshCount;
+    setLikeCount(syncedCount);
+    onLikeChange?.(entity.id, nextLiked, syncedCount);
+  };
+
+  const handleToggleSave = async () => {
+    await onToggleSaveEntity(entity, isSaved);
+  };
+
+  const handleSubmitComment = async (content: string) => {
+    if (!user) return;
+    const activeProfile =
+      passerbyProfile || buildDefaultPasserbyProfile(user.uid, user.displayName, user.photoURL);
+    await addEntityCommentToCloud(entity.id, content, activeProfile, isOwner, entity.mode);
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    await deleteEntityCommentFromCloud(entity.id, commentId, entity.mode);
   };
 
   const handleConfirmDelete = async () => {
@@ -270,15 +366,22 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
                 </div>
               )}
 
-              {/* Dedicated Expandable Google AI Studio Link Panel */}
+              {/* Dedicated Expandable Google AI Studio Link Panel (Gated by Frequency Stabilization) */}
               {activeLinkPanel === 'aiStudio' && (
                 <div
-                  data-testid="ai-studio-link-panel"
+                  data-testid={
+                    isAiStudioLinkUnlocked ? 'ai-studio-link-panel' : 'ai-studio-locked-panel'
+                  }
                   className="p-3 border-2 border-[var(--crimson)] bg-[var(--bg-sub)] space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-tech text-[10px] font-bold text-[var(--crimson)]">
-                      ✦ LINK GOOGLE AI STUDIO
+                    <span className="font-tech text-[10px] font-bold text-[var(--crimson)] inline-flex items-center gap-1">
+                      {!isAiStudioLinkUnlocked && <Lock className="w-3 h-3" />}
+                      <span>
+                        {isAiStudioLinkUnlocked
+                          ? '✦ LINK GOOGLE AI STUDIO'
+                          : 'KHÓA LINK · CẦN BẤM THÍCH'}
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -289,7 +392,26 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
                     </button>
                   </div>
 
-                  {resolvedAiStudioUrl ? (
+                  {!isAiStudioLinkUnlocked ? (
+                    <div className="space-y-2">
+                      <p className="text-xs text-[var(--text-main)] leading-relaxed">
+                        Bạn chỉ cần <strong>Bấm Thích nhân vật</strong> trong mục <strong>Ổn Định Tần Số</strong> bên dưới để mở khóa lấy link Google AI Studio.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHighlightLockNotice(true);
+                          stabilizationRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'nearest',
+                          });
+                        }}
+                        className="px-2.5 py-1.5 bg-[#002BFF] text-white border border-[#070B19] font-pixel text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#1D4ED8] transition-colors"
+                      >
+                        <span>ĐI TỚI BẤM THÍCH ↓</span>
+                      </button>
+                    </div>
+                  ) : resolvedAiStudioUrl ? (
                     <>
                       <input
                         type="text"
@@ -354,9 +476,22 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span
-                    className="px-2 py-0.5 font-pixel-block text-[11px] text-white border border-[#070B19]"
-                    style={{ backgroundColor: isLiminal ? '#E11D48' : '#002BFF' }}
+                    className="px-2 py-0.5 font-pixel-block text-[11px] border"
+                    style={
+                      isContaminated
+                        ? {
+                            backgroundColor: '#18040E',
+                            color: '#FFE4E6',
+                            borderColor: '#E11D48',
+                          }
+                        : {
+                            backgroundColor: isLiminal ? '#E11D48' : '#002BFF',
+                            color: '#FFFFFF',
+                            borderColor: '#070B19',
+                          }
+                    }
                   >
+                    {isContaminated ? '☣ ' : ''}
                     {formatModeShortBadge(entity.mode)}
                   </span>
                   <span className="font-tech text-xs text-[var(--text-muted)]">{entity.id}</span>
@@ -523,20 +658,50 @@ export const EntityDetailModal: React.FC<EntityDetailModalProps> = ({
                     type="button"
                     onClick={handleTriggerAiStudioLink}
                     aria-expanded={activeLinkPanel === 'aiStudio'}
-                    className="px-3.5 py-2 bg-[#E11D48] text-white border-2 border-[#070B19] shadow-[3px_3px_0px_#070B19] hover:bg-[#BE123C] font-pixel text-xs sm:text-[13px] font-bold transition-colors inline-flex items-center gap-1.5"
+                    data-testid="get-ai-studio-link-btn"
+                    className={`px-3.5 py-2 border-2 shadow-[3px_3px_0px_#070B19] font-pixel text-xs sm:text-[13px] font-bold transition-colors inline-flex items-center gap-1.5 ${
+                      isAiStudioLinkUnlocked
+                        ? 'bg-[#E11D48] text-white border-[#070B19] hover:bg-[#BE123C]'
+                        : 'bg-[#070B19] text-[#FF85A1] border-[#E11D48] hover:bg-[#1E293B]'
+                    }`}
                   >
-                    {copiedType === 'aiStudio' ? (
+                    {!isAiStudioLinkUnlocked ? (
+                      <Lock className="w-3.5 h-3.5" />
+                    ) : copiedType === 'aiStudio' ? (
                       <Check className="w-3.5 h-3.5" />
                     ) : (
                       <Link2 className="w-3.5 h-3.5" />
                     )}
                     <span>
-                      {copiedType === 'aiStudio' ? 'ĐÃ LẤY LINK AI STUDIO' : 'LẤY LINK GG AI STUDIO'}
+                      {!isAiStudioLinkUnlocked
+                        ? 'KHÓA LINK · BẤM THÍCH ĐỂ MỞ'
+                        : copiedType === 'aiStudio'
+                          ? 'ĐÃ LẤY LINK AI STUDIO'
+                          : 'LẤY LINK GG AI STUDIO'}
                     </span>
                   </button>
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* Frequency Stabilization Module (Like · Save · Comment -> Unlock Link) */}
+          <div ref={stabilizationRef}>
+            <FrequencyStabilizationPanel
+              user={user}
+              isOwner={isOwner}
+              profile={passerbyProfile}
+              stabilization={stabilization}
+              likeCount={likeCount}
+              comments={comments}
+              highlightLockNotice={highlightLockNotice}
+              onSignIn={onSignInPasserby}
+              onOpenProfile={onOpenPasserbyProfile}
+              onToggleLike={handleToggleLike}
+              onToggleSave={handleToggleSave}
+              onSubmitComment={handleSubmitComment}
+              onDeleteComment={handleDeleteComment}
+            />
           </div>
         </div>
       </div>

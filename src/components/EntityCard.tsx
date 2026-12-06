@@ -1,17 +1,37 @@
 import React from 'react';
-import { Pencil, Video } from 'lucide-react';
+import { Bookmark, Heart, Loader2, Pencil, Radio, Video } from 'lucide-react';
 import type { Entity } from '../types';
 import {
+  computeFrequencyStabilityMetric,
   formatAnomalyLabel,
   formatModeShortBadge,
 } from '../utils/archiveLogic';
 import { EntityArtwork } from './EntityArtwork';
+
+const STABILITY_WIDTH_CLASSES: Record<number, string> = {
+  0: 'w-0',
+  1: 'w-[10%]',
+  2: 'w-[20%]',
+  3: 'w-[30%]',
+  4: 'w-[40%]',
+  5: 'w-[50%]',
+  6: 'w-[60%]',
+  7: 'w-[70%]',
+  8: 'w-[80%]',
+  9: 'w-[90%]',
+  10: 'w-full',
+};
 
 interface EntityCardProps {
   entity: Entity;
   onSelect: (entity: Entity) => void;
   onTagClick: (tag: string) => void;
   isOwner?: boolean;
+  isSaved?: boolean;
+  likeCount?: number;
+  hasLiked?: boolean;
+  isLiking?: boolean;
+  onToggleLike?: (entity: Entity) => void;
   onEdit?: (entity: Entity) => void;
   isRevealed?: boolean;
 }
@@ -21,17 +41,25 @@ export const EntityCard: React.FC<EntityCardProps> = ({
   onSelect,
   onTagClick,
   isOwner = false,
+  isSaved = false,
+  likeCount = 0,
+  hasLiked = false,
+  isLiking = false,
+  onToggleLike,
   onEdit,
   isRevealed = false,
 }) => {
   const isLiminal = entity.mode === 'LIMINAL // OPW';
+  const isContaminated = entity.mode === 'CONTAMINATED // 18+';
+  const stability = computeFrequencyStabilityMetric({ likeCount, hasLiked });
+  const stabilityWidthClass = STABILITY_WIDTH_CLASSES[stability.filledSegments] ?? 'w-0';
 
   return (
     <article
       className={`group retro-box flex flex-col overflow-hidden transition-all duration-150 hover:-translate-x-[3px] hover:-translate-y-[3px] ${
         isRevealed ? 'entity-card-revealed ' : ''
       }${
-        isLiminal
+        isContaminated || isLiminal
           ? 'hover:shadow-[6px_6px_0px_var(--crimson)]'
           : 'hover:shadow-[6px_6px_0px_var(--cobalt)]'
       }`}
@@ -55,9 +83,136 @@ export const EntityCard: React.FC<EntityCardProps> = ({
               <span>Sửa</span>
             </button>
           )}
+          {isSaved && (
+            <span
+              title="Hồ sơ đã lưu trong tủ Người Sang Đường"
+              className="px-1.5 py-0.5 bg-[#002BFF]/12 text-[var(--cobalt)] border border-[var(--cobalt)] font-bold inline-flex items-center gap-0.5"
+            >
+              <Bookmark className="w-2.5 h-2.5 fill-current" />
+              <span>ĐÃ LƯU</span>
+            </span>
+          )}
           <span className="text-[var(--text-muted)] tabular-nums">
             ĐỒNG BỘ {entity.syncRate}%
           </span>
+        </div>
+      </div>
+
+      {/* Frequency Stability Progress Bar (Top of Card) */}
+      <div
+        data-testid="entity-stability-strip"
+        title={`Độ ổn định tần số: ${stability.percent}% · ${stability.tierLabel} (${stability.likeCount} lượt thích)`}
+        className="px-2.5 py-1.5 border-b-2 border-[var(--border)] bg-[var(--bg-surface)] space-y-1"
+      >
+        <div className="flex items-center justify-between gap-1.5 font-tech text-[10px]">
+          <span className="inline-flex items-center gap-1 min-w-0 font-bold text-[var(--text-main)]">
+            <Radio
+              className={`w-3 h-3 shrink-0 ${
+                stability.tier === 'peak' || stability.tier === 'stable'
+                  ? 'text-[var(--cobalt)]'
+                  : 'text-[var(--crimson)]'
+              }`}
+            />
+            <span className="truncate">ỔN ĐỊNH TẦN SỐ</span>
+          </span>
+
+          <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+            <span
+              className={`font-bold ${
+                stability.tier === 'peak' || stability.tier === 'stable'
+                  ? 'text-[var(--cobalt)]'
+                  : stability.tier === 'unstable'
+                    ? 'text-[var(--text-muted)]'
+                    : 'text-[var(--crimson)]'
+              }`}
+            >
+              {stability.percent}%
+            </span>
+
+            {onToggleLike ? (
+              <button
+                type="button"
+                disabled={isLiking}
+                aria-pressed={stability.hasLiked}
+                aria-label={
+                  stability.hasLiked
+                    ? `Bỏ thích tần số ${entity.name} (${stability.likeCount} lượt thích)`
+                    : `Bấm thích để ổn định tần số ${entity.name} (${stability.likeCount} lượt thích)`
+                }
+                title={
+                  stability.hasLiked
+                    ? 'Bạn đã bấm thích ổn định tần số này · Nhấn để bỏ thích'
+                    : 'Bấm thích để tăng độ ổn định tần số (+10% mỗi lượt thích)'
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleLike(entity);
+                }}
+                className={`px-1.5 py-0.5 border font-bold inline-flex items-center gap-1 transition-colors disabled:opacity-60 ${
+                  stability.hasLiked
+                    ? 'bg-[#E11D48] text-white border-[#070B19]'
+                    : 'bg-[var(--bg-sub)] text-[var(--text-main)] border-[var(--border)] hover:border-[#E11D48] hover:text-[#E11D48]'
+                }`}
+              >
+                {isLiking ? (
+                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                ) : (
+                  <Heart
+                    className={`w-2.5 h-2.5 ${
+                      stability.hasLiked ? 'fill-white text-white' : 'text-[var(--crimson)]'
+                    }`}
+                  />
+                )}
+                <span>{stability.likeCount}</span>
+              </button>
+            ) : (
+              <span className="px-1.5 py-0.5 border border-[var(--border)] bg-[var(--bg-sub)] text-[var(--text-main)] font-bold inline-flex items-center gap-1">
+                <Heart
+                  className={`w-2.5 h-2.5 ${
+                    stability.hasLiked ? 'fill-[#E11D48] text-[#E11D48]' : 'text-[var(--crimson)]'
+                  }`}
+                />
+                <span>{stability.likeCount}</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div
+          role="progressbar"
+          aria-label={`Độ ổn định tần số của ${entity.name}`}
+          aria-valuenow={stability.percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuetext={`${stability.percent}% · ${stability.tierLabel} (${stability.likeCount} lượt thích)`}
+          className="relative h-2 w-full border border-[var(--border)] bg-[var(--bg-sub)] overflow-hidden"
+        >
+          <div
+            className={`h-full transition-all duration-300 ${stabilityWidthClass} ${
+              isContaminated
+                ? 'bg-gradient-to-r from-[#E11D48] to-[#FB7185]'
+                : stability.tier === 'peak'
+                  ? 'bg-gradient-to-r from-[#002BFF] to-[#38BDF8]'
+                  : stability.tier === 'stable'
+                    ? 'bg-[#002BFF] dark:bg-[#38BDF8]'
+                    : 'bg-[#E11D48]'
+            }`}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 grid grid-cols-10"
+          >
+            {Array.from({ length: 10 }).map((_, idx) => (
+              <span
+                key={idx}
+                className={
+                  idx < 9
+                    ? 'border-r border-[var(--border)]/35 dark:border-[#070B19]/55'
+                    : ''
+                }
+              />
+            ))}
+          </div>
         </div>
       </div>
 
@@ -98,9 +253,22 @@ export const EntityCard: React.FC<EntityCardProps> = ({
 
           {/* Top-left Mode Badge (.card-mode-badge) */}
           <span
-            className="absolute top-2 left-2 z-20 px-2 py-0.5 font-pixel-block text-[11px] text-white border border-[#070B19] shadow-[2px_2px_0px_#070B19]"
-            style={{ backgroundColor: isLiminal ? '#E11D48' : '#002BFF' }}
+            className="absolute top-2 left-2 z-20 px-2 py-0.5 font-pixel-block text-[11px] border shadow-[2px_2px_0px_#070B19]"
+            style={
+              isContaminated
+                ? {
+                    backgroundColor: '#18040E',
+                    color: '#FFE4E6',
+                    borderColor: '#E11D48',
+                  }
+                : {
+                    backgroundColor: isLiminal ? '#E11D48' : '#002BFF',
+                    color: '#FFFFFF',
+                    borderColor: '#070B19',
+                  }
+            }
           >
+            {isContaminated ? '☣ ' : ''}
             {formatModeShortBadge(entity.mode)}
           </span>
 

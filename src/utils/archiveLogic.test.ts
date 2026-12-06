@@ -1,25 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDefaultPasserbyProfile,
+  canAccessContaminatedFrequency,
+  canUnlockEntityAiStudioLink,
+  computeFrequencyStabilityMetric,
+  computeStabilizationState,
   countTagUsage,
   DEFAULT_PRESET_TAGS,
   deleteTagAcrossArchive,
   filterEntities,
+  FREQUENCY_STABILITY_TARGET_LIKES,
+  formatAgeVerificationStatusLabel,
   formatAnomalyLabel,
   formatModeLabel,
   formatModeShortBadge,
   formatModeSubLabel,
   generateEntityId,
   getDisplayImageStyle,
+  isContaminatedEntity,
   isValidOptionalHttpsUrl,
+  isValidProofImageDataUrl,
   mergeCustomTags,
+  normalizeCallsign,
   normalizeDisplaySettings,
+  normalizePageBgSettings,
   normalizeTag,
   renameTagAcrossArchive,
   sanitizeDisplayImageUrl,
   sanitizeHttpsUrl,
   TWILIGHT_BROADCAST_EVENTS,
+  validateAgeVerificationDraft,
+  validateCommentContent,
   validateEntityDraft,
+  validatePasserbyProfileDraft,
   validateSiteLinks,
 } from './archiveLogic';
 import { SEED_ENTITIES } from '../data/seedEntities';
@@ -136,20 +150,26 @@ test('sanitizeHttpsUrl and validateSiteLinks enforce strict https:// URLs and re
   const badLinks = validateSiteLinks({
     guideDocUrl: 'javascript:void(0)',
     aiStudioUrl: 'http://aistudio.google.com',
+    blueScreenSkyImageUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
     gateDisplayImageUrl: 'javascript:evil()',
     heroDisplayImageUrl: '/assets/aistudio/banned.jpg',
+    pageBgImageUrl: 'http://insecure.example.com/bg.jpg',
   });
   assert.equal(badLinks.valid, false);
   assert.ok(badLinks.errors.guideDocUrl);
   assert.ok(badLinks.errors.aiStudioUrl);
+  assert.ok(badLinks.errors.blueScreenSkyImageUrl);
   assert.ok(badLinks.errors.gateDisplayImageUrl);
   assert.ok(badLinks.errors.heroDisplayImageUrl);
+  assert.ok(badLinks.errors.pageBgImageUrl);
 
   const goodLinks = validateSiteLinks({
     guideDocUrl: 'https://docs.google.com/document/d/demo/view',
     aiStudioUrl: 'https://aistudio.google.com/prompts/new_chat',
+    blueScreenSkyImageUrl: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
     gateDisplayImageUrl: '/src/assets/images/original_seraph_klein_lineart_1796485223900.jpg',
     heroDisplayImageUrl: 'https://example.com/banner.webp',
+    pageBgImageUrl: 'https://example.com/custom-bg.webp',
   });
   assert.equal(goodLinks.valid, true);
 });
@@ -166,6 +186,17 @@ test('normalizeDisplaySettings, getDisplayImageStyle, and sanitizeDisplayImageUr
     posY: 50,
     scale: 100,
     fit: 'cover',
+  });
+  assert.deepEqual(
+    normalizePageBgSettings({ posX: 120, posY: -10, scale: 80, opacity: 200, blur: 40 }),
+    { posX: 100, posY: 0, scale: 100, opacity: 100, blur: 16 }
+  );
+  assert.deepEqual(normalizePageBgSettings({}), {
+    posX: 50,
+    posY: 50,
+    scale: 100,
+    opacity: 55,
+    blur: 0,
   });
 
   const zoomedStyle = getDisplayImageStyle({ posX: 35, posY: 20, scale: 140, fit: 'cover' });
@@ -223,4 +254,198 @@ test('validateEntityDraft enforces blueprint min/max character limits and option
     tags: [DEFAULT_PRESET_TAGS[0]],
   });
   assert.equal(valid.valid, true);
+});
+
+test('Passerby profile helpers normalize Vietnamese callsigns and enforce blueprint validation', () => {
+  assert.equal(normalizeCallsign('Người Sang Đường 04'), '@nguoi_sang_duong_04');
+  assert.equal(normalizeCallsign('@@@Mộng_Du!!'), '@mong_du');
+  assert.equal(normalizeCallsign('   ', 'uid_77'), '@uid_77');
+
+  const def = buildDefaultPasserbyProfile('abc999xyz', 'Hạ Vũ', 'https://example.com/av.png');
+  assert.equal(def.displayName, 'Hạ Vũ');
+  assert.equal(def.callsign, '@ha_vu');
+  assert.equal(def.avatarUrl, 'https://example.com/av.png');
+
+  const badProfile = validatePasserbyProfileDraft({
+    displayName: 'A',
+    callsign: 'no_at_sign',
+    title: 'x'.repeat(65),
+    bio: 'y'.repeat(250),
+    favoriteFrequency: 'z'.repeat(45),
+    avatarUrl: 'javascript:evil()',
+  });
+  assert.equal(badProfile.valid, false);
+  assert.ok(badProfile.errors.displayName);
+  assert.ok(badProfile.errors.callsign);
+  assert.ok(badProfile.errors.title);
+  assert.ok(badProfile.errors.bio);
+  assert.ok(badProfile.errors.favoriteFrequency);
+  assert.ok(badProfile.errors.avatarUrl);
+
+  const okProfile = validatePasserbyProfileDraft({
+    displayName: 'Minh Anh',
+    callsign: '@minh_anh_0444',
+    title: 'Người Sang Đường 04:44',
+    bio: 'Ghi chép tín hiệu dưới cột điện số 00.',
+    favoriteFrequency: '04:44 AM · Cột Điện 00',
+    avatarUrl: '/src/assets/images/original_seraph_klein_lineart_1796485223900.jpg',
+  });
+  assert.equal(okProfile.valid, true);
+});
+
+test('Frequency Stabilization requires only Like to unlock link for visitors, while Save and Comment remain optional', () => {
+  const notLiked = computeStabilizationState({
+    hasLiked: false,
+    hasSaved: true,
+    hasCommented: true,
+  });
+  assert.equal(notLiked.completedSteps, 0);
+  assert.equal(notLiked.totalSteps, 1);
+  assert.equal(notLiked.percent, 0);
+  assert.equal(notLiked.isStabilized, false);
+  assert.deepEqual(notLiked.missingSteps, ['like']);
+  assert.equal(canUnlockEntityAiStudioLink({ isOwner: false, stabilization: notLiked }), false);
+  assert.equal(canUnlockEntityAiStudioLink({ isOwner: true, stabilization: notLiked }), true);
+
+  const likedOnly = computeStabilizationState({
+    hasLiked: true,
+    hasSaved: false,
+    hasCommented: false,
+  });
+  assert.equal(likedOnly.completedSteps, 1);
+  assert.equal(likedOnly.totalSteps, 1);
+  assert.equal(likedOnly.percent, 100);
+  assert.equal(likedOnly.isStabilized, true);
+  assert.deepEqual(likedOnly.missingSteps, []);
+  assert.equal(canUnlockEntityAiStudioLink({ isOwner: false, stabilization: likedOnly }), true);
+
+  assert.equal(validateCommentContent('a').valid, false);
+  assert.equal(validateCommentContent('a'.repeat(605)).valid, false);
+  assert.equal(validateCommentContent('  Tín hiệu rất rõ!  ').valid, true);
+
+  const savedOnly = filterEntities(SEED_ENTITIES, {
+    modeTab: 'SAVED',
+    searchQuery: '',
+    selectedTags: [],
+    savedDisplayIds: ['#SRPH-042', '#SRPH-046'],
+  });
+  assert.equal(savedOnly.length, 2);
+  assert.ok(savedOnly.some((e) => e.id === '#SRPH-042'));
+  assert.ok(savedOnly.some((e) => e.id === '#SRPH-046'));
+});
+
+test('Contaminated Frequency classification and Age Verification access control work strictly', () => {
+  assert.equal(formatModeLabel('CONTAMINATED // 18+'), 'Tần Số Ô Nhiễm · Cấm Khu 18+');
+  assert.equal(formatModeShortBadge('CONTAMINATED // 18+'), 'TẦN SỐ Ô NHIỄM');
+  assert.equal(formatModeSubLabel('CONTAMINATED // 18+'), 'CONTAMINATED // 汚染波長');
+  assert.equal(isContaminatedEntity('CONTAMINATED // 18+'), true);
+  assert.equal(isContaminatedEntity('VESSEL // 1:1'), false);
+
+  // Access gate: ONLY owner or approved verification status unlocks Contaminated Frequency
+  assert.equal(canAccessContaminatedFrequency({ isOwner: false, verificationStatus: 'none' }), false);
+  assert.equal(canAccessContaminatedFrequency({ isOwner: false, verificationStatus: 'pending' }), false);
+  assert.equal(canAccessContaminatedFrequency({ isOwner: false, verificationStatus: 'rejected' }), false);
+  assert.equal(canAccessContaminatedFrequency({ isOwner: false, verificationStatus: 'approved' }), true);
+  assert.equal(canAccessContaminatedFrequency({ isOwner: true, verificationStatus: 'none' }), true);
+
+  assert.ok(formatAgeVerificationStatusLabel('approved').includes('18+'));
+  assert.ok(formatAgeVerificationStatusLabel('pending').includes('CHỜ'));
+
+  // Filtering supports CONTAMINATED // 18+
+  const contaminatedSample = {
+    ...SEED_ENTITIES[0],
+    id: '#SRPH-099',
+    mode: 'CONTAMINATED // 18+' as const,
+  };
+  const filteredContaminated = filterEntities([...SEED_ENTITIES, contaminatedSample], {
+    modeTab: 'CONTAMINATED // 18+',
+    searchQuery: '',
+    selectedTags: [],
+  });
+  assert.equal(filteredContaminated.length, 1);
+  assert.equal(filteredContaminated[0].id, '#SRPH-099');
+});
+
+test('validateAgeVerificationDraft strictly requires valid base64 proof image and rejects SVG/URL/bad birth years', () => {
+  const validProof =
+    'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+  assert.equal(isValidProofImageDataUrl(validProof), true);
+  assert.equal(isValidProofImageDataUrl('https://example.com/id.jpg'), false);
+  assert.equal(isValidProofImageDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), false);
+
+  const invalid = validateAgeVerificationDraft({
+    requesterName: 'A',
+    requesterCallsign: 'invalid_callsign',
+    proofImageUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    declaredBirthYear: 2022,
+    note: 'x'.repeat(320),
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.errors.requesterName);
+  assert.ok(invalid.errors.requesterCallsign);
+  assert.ok(invalid.errors.proofImageUrl);
+  assert.ok(invalid.errors.declaredBirthYear);
+  assert.ok(invalid.errors.note);
+
+  const valid = validateAgeVerificationDraft({
+    requesterName: 'Linh Chi',
+    requesterCallsign: '@linh_chi_0444',
+    proofImageUrl: validProof,
+    declaredBirthYear: '2001',
+    note: 'Đã che toàn bộ thông tin cá nhân, chỉ để lại năm sinh.',
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.parsedBirthYear, 2001);
+});
+
+test('computeFrequencyStabilityMetric maps like counts to percentages, segments, and Vietnamese tiers cleanly', () => {
+  assert.equal(FREQUENCY_STABILITY_TARGET_LIKES, 10);
+
+  const zero = computeFrequencyStabilityMetric({ likeCount: 0, hasLiked: false });
+  assert.equal(zero.percent, 0);
+  assert.equal(zero.filledSegments, 0);
+  assert.equal(zero.tier, 'unstable');
+  assert.equal(zero.tierLabel, 'CHƯA ỔN ĐỊNH');
+  assert.equal(zero.isMaxed, false);
+
+  const weak = computeFrequencyStabilityMetric({ likeCount: 1, hasLiked: true });
+  assert.equal(weak.percent, 10);
+  assert.equal(weak.filledSegments, 1);
+  assert.equal(weak.tier, 'weak');
+  assert.equal(weak.hasLiked, true);
+
+  const tuning = computeFrequencyStabilityMetric({ likeCount: 3, hasLiked: false });
+  assert.equal(tuning.percent, 30);
+  assert.equal(tuning.filledSegments, 3);
+  assert.equal(tuning.tier, 'tuning');
+  assert.equal(tuning.tierLabel, 'ĐANG BẮT SÓNG');
+
+  const stable = computeFrequencyStabilityMetric({ likeCount: 6, hasLiked: true });
+  assert.equal(stable.percent, 60);
+  assert.equal(stable.filledSegments, 6);
+  assert.equal(stable.tier, 'stable');
+  assert.equal(stable.tierLabel, 'ỔN ĐỊNH');
+
+  const high = computeFrequencyStabilityMetric({ likeCount: 8, hasLiked: false });
+  assert.equal(high.percent, 80);
+  assert.equal(high.tier, 'peak');
+  assert.equal(high.tierLabel, 'CỘNG HƯỞNG CAO');
+  assert.equal(high.isMaxed, false);
+
+  const maxed = computeFrequencyStabilityMetric({ likeCount: 24, hasLiked: true });
+  assert.equal(maxed.percent, 100);
+  assert.equal(maxed.filledSegments, 10);
+  assert.equal(maxed.tier, 'peak');
+  assert.equal(maxed.tierLabel, 'ỔN ĐỊNH CỰC ĐẠI');
+  assert.equal(maxed.isMaxed, true);
+  assert.equal(maxed.likeCount, 24);
+
+  // Clamps negative / NaN values and guarantees at least 1 like when hasLiked is true
+  const clamped = computeFrequencyStabilityMetric({ likeCount: -5, hasLiked: false });
+  assert.equal(clamped.likeCount, 0);
+  assert.equal(clamped.percent, 0);
+
+  const optimisticLiked = computeFrequencyStabilityMetric({ likeCount: 0, hasLiked: true });
+  assert.equal(optimisticLiked.likeCount, 1);
+  assert.equal(optimisticLiked.percent, 10);
 });

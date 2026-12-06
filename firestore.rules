@@ -29,13 +29,25 @@ service cloud.firestore {
     }
 
     function isBootstrappedOwner() {
-      return isVerifiedUser() && request.auth.token.email == 'qtieu9473@gmail.com';
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'qtieu9473@gmail.com';
     }
 
     function isAdmin() {
       return isVerifiedUser() && (
         isBootstrappedOwner() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Single request-constant lookup (keyed on request.auth.uid) for instant synchronous revocation
+    function isAgeVerified() {
+      return isVerifiedUser() && (
+        isAdmin() || (
+          exists(/databases/$(database)/documents/ageVerifications/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/ageVerifications/$(request.auth.uid)).data.status == 'approved'
+        )
       );
     }
 
@@ -48,6 +60,14 @@ service cloud.firestore {
       );
     }
 
+    function isValidProofImageDataUrl(val) {
+      return val is string
+        && val.size() >= 30
+        && val.size() <= 350000
+        && val.split(',').size() == 2
+        && val.split(',')[0].matches('^data:image/(jpeg|jpg|png|webp|gif);base64$');
+    }
+
     function isOptionalDisplayUrl(data, field) {
       return !(field in data) || (
         data[field] is string
@@ -56,12 +76,7 @@ service cloud.firestore {
             data[field].size() >= 1
             && data[field].size() <= 2048
             && data[field].matches('^(https://.*|/src/assets/images/.*)$')
-          ) || (
-            data[field].size() >= 30
-            && data[field].size() <= 350000
-            && data[field].split(',').size() == 2
-            && data[field].split(',')[0].matches('^data:image/(jpeg|jpg|png|webp|gif);base64$')
-          )
+          ) || isValidProofImageDataUrl(data[field])
         )
       );
     }
@@ -128,7 +143,11 @@ service cloud.firestore {
         && data.id is string && data.id.size() >= 4 && data.id.size() <= 24 && data.id.matches('^#[A-Z0-9\\-]+$')
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && (!('jpSubtitle' in data) || (data.jpSubtitle is string && data.jpSubtitle.size() >= 1 && data.jpSubtitle.size() <= 120))
-        && data.mode is string && (data.mode == 'VESSEL // 1:1' || data.mode == 'LIMINAL // OPW')
+        && data.mode is string && (
+          data.mode == 'VESSEL // 1:1' ||
+          data.mode == 'LIMINAL // OPW' ||
+          data.mode == 'CONTAMINATED // 18+'
+        )
         && data.anomalyClass is string && (data.anomalyClass == 'Safe' || data.anomalyClass == 'Euclid' || data.anomalyClass == 'Seraphic')
         && data.syncRate is int && data.syncRate >= 0 && data.syncRate <= 100
         && data.tagline is string && data.tagline.size() >= 6 && data.tagline.size() <= 280
@@ -200,6 +219,10 @@ service cloud.firestore {
           'customTags',
           'guideDocUrl',
           'aiStudioUrl',
+          'blueScreenSkyImageUrl',
+          'blueScreenSkyPosX',
+          'blueScreenSkyPosY',
+          'blueScreenSkyScale',
           'gateDisplayImageUrl',
           'gateDisplayPosX',
           'gateDisplayPosY',
@@ -208,6 +231,12 @@ service cloud.firestore {
           'heroDisplayPosX',
           'heroDisplayPosY',
           'heroDisplayScale',
+          'pageBgImageUrl',
+          'pageBgPosX',
+          'pageBgPosY',
+          'pageBgScale',
+          'pageBgOpacity',
+          'pageBgBlur',
           'ownerId',
           'createdAt',
           'updatedAt'
@@ -235,6 +264,10 @@ service cloud.firestore {
         && data.customTags[0] is string && data.customTags[0].size() >= 2 && data.customTags[0].size() <= 40
         && isOptionalHttpsUrl(data, 'guideDocUrl')
         && isOptionalHttpsUrl(data, 'aiStudioUrl')
+        && isOptionalDisplayUrl(data, 'blueScreenSkyImageUrl')
+        && isOptionalIntRange(data, 'blueScreenSkyPosX', 0, 100)
+        && isOptionalIntRange(data, 'blueScreenSkyPosY', 0, 100)
+        && isOptionalIntRange(data, 'blueScreenSkyScale', 100, 250)
         && isOptionalDisplayUrl(data, 'gateDisplayImageUrl')
         && isOptionalIntRange(data, 'gateDisplayPosX', 0, 100)
         && isOptionalIntRange(data, 'gateDisplayPosY', 0, 100)
@@ -243,6 +276,12 @@ service cloud.firestore {
         && isOptionalIntRange(data, 'heroDisplayPosX', 0, 100)
         && isOptionalIntRange(data, 'heroDisplayPosY', 0, 100)
         && isOptionalIntRange(data, 'heroDisplayScale', 100, 250)
+        && isOptionalDisplayUrl(data, 'pageBgImageUrl')
+        && isOptionalIntRange(data, 'pageBgPosX', 0, 100)
+        && isOptionalIntRange(data, 'pageBgPosY', 0, 100)
+        && isOptionalIntRange(data, 'pageBgScale', 100, 250)
+        && isOptionalIntRange(data, 'pageBgOpacity', 10, 100)
+        && isOptionalIntRange(data, 'pageBgBlur', 0, 16)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
         && data.ownerId == request.auth.uid
         && data.createdAt is timestamp
@@ -259,7 +298,137 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // 1. Archive Entities Collection (/entities/{entityId})
+    // Validation Blueprint: PasserbyProfile (strictly non-PII, zero RBAC fields)
+    function isValidPasserbyProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'callsign', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'callsign',
+          'title',
+          'bio',
+          'avatarUrl',
+          'favoriteFrequency',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 50
+        && data.callsign is string && data.callsign.size() >= 2 && data.callsign.size() <= 32 && data.callsign.matches('^@[a-zA-Z0-9_\\-]+$')
+        && (!('title' in data) || (data.title is string && data.title.size() >= 1 && data.title.size() <= 60))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() >= 1 && data.bio.size() <= 240))
+        && isOptionalDisplayUrl(data, 'avatarUrl')
+        && (!('favoriteFrequency' in data) || (data.favoriteFrequency is string && data.favoriteFrequency.size() >= 1 && data.favoriteFrequency.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SavedEntityRecord
+    function isValidSavedEntity(data) {
+      return data.keys().hasAll(['userId', 'entityDocId', 'entityDisplayId', 'entityName', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'entityDocId', 'entityDisplayId', 'entityName', 'createdAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && isValidId(data.entityDocId)
+        && data.entityDisplayId is string && data.entityDisplayId.size() >= 4 && data.entityDisplayId.size() <= 24 && data.entityDisplayId.matches('^#[A-Z0-9\\-]+$')
+        && data.entityName is string && data.entityName.size() >= 2 && data.entityName.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: EntityLike
+    function isValidEntityLike(data) {
+      return data.keys().hasAll(['entityId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['entityId', 'userId', 'createdAt'])
+        && isValidId(data.entityId)
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: EntityComment
+    function isValidEntityComment(data) {
+      return data.keys().hasAll([
+          'entityId',
+          'userId',
+          'authorName',
+          'isOwnerAuthor',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'entityId',
+          'userId',
+          'authorName',
+          'authorCallsign',
+          'authorTitle',
+          'authorAvatarUrl',
+          'isOwnerAuthor',
+          'content',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.entityId)
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.userId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 50
+        && (!('authorCallsign' in data) || (data.authorCallsign is string && data.authorCallsign.size() >= 2 && data.authorCallsign.size() <= 32 && data.authorCallsign.matches('^@[a-zA-Z0-9_\\-]+$')))
+        && (!('authorTitle' in data) || (data.authorTitle is string && data.authorTitle.size() >= 1 && data.authorTitle.size() <= 60))
+        && isOptionalDisplayUrl(data, 'authorAvatarUrl')
+        && data.isOwnerAuthor is bool
+        && data.content is string && data.content.size() >= 2 && data.content.size() <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AgeVerificationRequest (Owner Inbox Proof Submissions)
+    function isValidAgeVerification(data) {
+      return data.keys().hasAll([
+          'userId',
+          'requesterName',
+          'requesterCallsign',
+          'status',
+          'submittedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'requesterName',
+          'requesterCallsign',
+          'declaredBirthYear',
+          'note',
+          'proofImageUrl',
+          'status',
+          'ownerReply',
+          'reviewedBy',
+          'reviewedAt',
+          'submittedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && (data.userId == request.auth.uid || isAdmin())
+        && data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 50
+        && data.requesterCallsign is string && data.requesterCallsign.size() >= 2 && data.requesterCallsign.size() <= 32 && data.requesterCallsign.matches('^@[a-zA-Z0-9_\\-]+$')
+        && isOptionalIntRange(data, 'declaredBirthYear', 1920, 2015)
+        && (!('note' in data) || (data.note is string && data.note.size() >= 1 && data.note.size() <= 300))
+        && (!('proofImageUrl' in data) || isValidProofImageDataUrl(data.proofImageUrl))
+        && data.status is string && (
+          data.status == 'pending' ||
+          data.status == 'approved' ||
+          data.status == 'rejected'
+        )
+        && (!('ownerReply' in data) || (data.ownerReply is string && data.ownerReply.size() >= 1 && data.ownerReply.size() <= 300))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() >= 1 && data.reviewedBy.size() <= 128))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && data.submittedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Standard Public Archive Entities Collection (/entities/{entityId})
     match /entities/{entityId} {
       allow get: if isValidId(entityId) && (existing().isPublished == true || isAdmin());
       allow list: if existing().isPublished == true || isAdmin();
@@ -267,6 +436,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidId(entityId)
         && isValidArchiveEntity(incoming())
+        && incoming().mode != 'CONTAMINATED // 18+'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isAdmin();
@@ -274,12 +444,13 @@ service cloud.firestore {
       allow update: if isVerifiedUser()
         && isValidId(entityId)
         && isValidArchiveEntity(incoming())
+        && incoming().mode != 'CONTAMINATED // 18+'
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && isAdmin()
         && (
-          // Action 1: Edit Character Dossier, Display Image Framing, or External Links
+          // Action 1: Edit Standard Character Dossier, Display Image Framing, or External Links
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name',
             'jpSubtitle',
@@ -310,9 +481,331 @@ service cloud.firestore {
         );
 
       allow delete: if isVerifiedUser() && isValidId(entityId) && isAdmin();
+
+      // 1a. Standard Entity Likes Subcollection (/entities/{entityId}/likes/{userId})
+      match /likes/{userId} {
+        allow get: if isValidId(entityId)
+          && isValidId(userId)
+          && (
+            (isSignedIn() && request.auth.uid == userId) ||
+            isAdmin()
+          );
+
+        allow list: if isValidId(entityId)
+          && existing().entityId == entityId
+          && (
+            get(/databases/$(database)/documents/entities/$(entityId)).data.isPublished == true ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && isValidEntityLike(incoming())
+          && incoming().entityId == entityId
+          && incoming().createdAt == request.time
+          && (
+            get(/databases/$(database)/documents/entities/$(entityId)).data.isPublished == true ||
+            isAdmin()
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(userId)
+          && (request.auth.uid == userId || isAdmin());
+      }
+
+      // 1b. Standard Entity Comments Subcollection (/entities/{entityId}/comments/{commentId})
+      match /comments/{commentId} {
+        allow get: if isValidId(entityId)
+          && isValidId(commentId)
+          && (
+            get(/databases/$(database)/documents/entities/$(entityId)).data.isPublished == true ||
+            isAdmin()
+          );
+
+        allow list: if isValidId(entityId)
+          && existing().entityId == entityId
+          && (
+            get(/databases/$(database)/documents/entities/$(entityId)).data.isPublished == true ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(commentId)
+          && isValidEntityComment(incoming())
+          && incoming().entityId == entityId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (incoming().isOwnerAuthor == false || isAdmin())
+          && (
+            get(/databases/$(database)/documents/entities/$(entityId)).data.isPublished == true ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(commentId)
+          && isValidEntityComment(incoming())
+          && existing().userId == request.auth.uid
+          && incoming().entityId == existing().entityId
+          && incoming().userId == existing().userId
+          && incoming().isOwnerAuthor == existing().isOwnerAuthor
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Edit Own Comment Text & Denormalized Author Display Fields
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'content',
+              'authorName',
+              'authorCallsign',
+              'authorTitle',
+              'authorAvatarUrl',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(commentId)
+          && (existing().userId == request.auth.uid || isAdmin());
+      }
     }
 
-    // 2. Site Configuration Collection (/siteConfig/{configId})
+    // 1C. Age-Gated Contaminated Frequency Entities (/contaminatedEntities/{entityId})
+    match /contaminatedEntities/{entityId} {
+      allow get: if isValidId(entityId)
+        && ((existing().isPublished == true && isAgeVerified()) || isAdmin());
+
+      allow list: if (existing().isPublished == true && isAgeVerified()) || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(entityId)
+        && isValidArchiveEntity(incoming())
+        && incoming().mode == 'CONTAMINATED // 18+'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(entityId)
+        && isValidArchiveEntity(incoming())
+        && incoming().mode == 'CONTAMINATED // 18+'
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && (
+          // Action 1: Edit Contaminated Dossier, Display Image Framing, or External Links
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'jpSubtitle',
+            'mode',
+            'anomalyClass',
+            'syncRate',
+            'tagline',
+            'appearance',
+            'personality',
+            'lore',
+            'greeting',
+            'secretThought',
+            'author',
+            'coordinates',
+            'tags',
+            'avatarUrl',
+            'avatarPosX',
+            'avatarPosY',
+            'avatarScale',
+            'avatarFit',
+            'videoUrl',
+            'aiStudioUrl',
+            'guideDocUrl',
+            'svgArtVariant',
+            'isPublished',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(entityId) && isAdmin();
+
+      // 1C-a. Contaminated Entity Likes (/contaminatedEntities/{entityId}/likes/{userId})
+      match /likes/{userId} {
+        allow get: if isValidId(entityId)
+          && isValidId(userId)
+          && (
+            (isAgeVerified() && request.auth.uid == userId) ||
+            isAdmin()
+          );
+
+        allow list: if isValidId(entityId)
+          && existing().entityId == entityId
+          && (
+            (isAgeVerified() && get(/databases/$(database)/documents/contaminatedEntities/$(entityId)).data.isPublished == true) ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && isValidEntityLike(incoming())
+          && incoming().entityId == entityId
+          && incoming().createdAt == request.time
+          && (
+            (isAgeVerified() && get(/databases/$(database)/documents/contaminatedEntities/$(entityId)).data.isPublished == true) ||
+            isAdmin()
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(userId)
+          && ((isAgeVerified() && request.auth.uid == userId) || isAdmin());
+      }
+
+      // 1C-b. Contaminated Entity Comments (/contaminatedEntities/{entityId}/comments/{commentId})
+      match /comments/{commentId} {
+        allow get: if isValidId(entityId)
+          && isValidId(commentId)
+          && (
+            (isAgeVerified() && get(/databases/$(database)/documents/contaminatedEntities/$(entityId)).data.isPublished == true) ||
+            isAdmin()
+          );
+
+        allow list: if isValidId(entityId)
+          && existing().entityId == entityId
+          && (
+            (isAgeVerified() && get(/databases/$(database)/documents/contaminatedEntities/$(entityId)).data.isPublished == true) ||
+            isAdmin()
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(commentId)
+          && isValidEntityComment(incoming())
+          && incoming().entityId == entityId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (incoming().isOwnerAuthor == false || isAdmin())
+          && (
+            (isAgeVerified() && get(/databases/$(database)/documents/contaminatedEntities/$(entityId)).data.isPublished == true) ||
+            isAdmin()
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(commentId)
+          && isValidEntityComment(incoming())
+          && isAgeVerified()
+          && existing().userId == request.auth.uid
+          && incoming().entityId == existing().entityId
+          && incoming().userId == existing().userId
+          && incoming().isOwnerAuthor == existing().isOwnerAuthor
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'content',
+              'authorName',
+              'authorCallsign',
+              'authorTitle',
+              'authorAvatarUrl',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(entityId)
+          && isValidId(commentId)
+          && (existing().userId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // 2. Age Verification Requests / Owner Inbox (/ageVerifications/{userId})
+    match /ageVerifications/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin());
+
+      // Owner can list full Inbox; verified users can only list their own submission
+      allow list: if isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidAgeVerification(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && ('proofImageUrl' in incoming())
+        && !('ownerReply' in incoming())
+        && !('reviewedBy' in incoming())
+        && !('reviewedAt' in incoming())
+        && incoming().submittedAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidAgeVerification(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Verified Owner Approves, Rejects, Revokes, or Redacts Proof Image
+          (
+            isAdmin()
+            && incoming().submittedAt == existing().submittedAt
+            && incoming().reviewedBy == request.auth.uid
+            && incoming().reviewedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'ownerReply',
+              'reviewedBy',
+              'reviewedAt',
+              'proofImageUrl',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Submitting User Resubmits Proof (Only when not already approved; strictly locked to pending)
+          (
+            request.auth.uid == userId
+            && existing().status != 'approved'
+            && incoming().status == 'pending'
+            && ('proofImageUrl' in incoming())
+            && !('ownerReply' in incoming())
+            && !('reviewedBy' in incoming())
+            && !('reviewedAt' in incoming())
+            && incoming().submittedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'requesterName',
+              'requesterCallsign',
+              'declaredBirthYear',
+              'note',
+              'proofImageUrl',
+              'status',
+              'ownerReply',
+              'reviewedBy',
+              'reviewedAt',
+              'submittedAt',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId && existing().status != 'approved')
+        );
+    }
+
+    // 3. Site Configuration Collection (/siteConfig/{configId})
     match /siteConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'main';
       allow list: if false;
@@ -349,6 +842,10 @@ service cloud.firestore {
             'customTags',
             'guideDocUrl',
             'aiStudioUrl',
+            'blueScreenSkyImageUrl',
+            'blueScreenSkyPosX',
+            'blueScreenSkyPosY',
+            'blueScreenSkyScale',
             'gateDisplayImageUrl',
             'gateDisplayPosX',
             'gateDisplayPosY',
@@ -357,6 +854,12 @@ service cloud.firestore {
             'heroDisplayPosX',
             'heroDisplayPosY',
             'heroDisplayScale',
+            'pageBgImageUrl',
+            'pageBgPosX',
+            'pageBgPosY',
+            'pageBgScale',
+            'pageBgOpacity',
+            'pageBgBlur',
             'updatedAt'
           ])
         );
@@ -364,7 +867,82 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 3. Trusted Admins Registry (/admins/{adminId})
+    // 4. Passerby User Profiles Collection (/passerbyProfiles/{userId})
+    match /passerbyProfiles/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidPasserbyProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidPasserbyProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Update Own Passerby Profile Fields
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'callsign',
+            'title',
+            'bio',
+            'avatarUrl',
+            'favoriteFrequency',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      // 4a. Saved Entities Subcollection (/passerbyProfiles/{userId}/savedEntities/{entityId})
+      match /savedEntities/{entityId} {
+        allow get: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entityId)
+          && (request.auth.uid == userId || isAdmin());
+
+        allow list: if isVerifiedUser()
+          && isValidId(userId)
+          && existing().userId == userId
+          && (request.auth.uid == userId || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entityId)
+          && request.auth.uid == userId
+          && isValidSavedEntity(incoming())
+          && incoming().entityDocId == entityId
+          && incoming().createdAt == request.time
+          && (
+            (
+              exists(/databases/$(database)/documents/entities/$(entityId)) &&
+              get(/databases/$(database)/documents/entities/$(entityId)).data.isPublished == true
+            ) || (
+              exists(/databases/$(database)/documents/contaminatedEntities/$(entityId)) &&
+              get(/databases/$(database)/documents/contaminatedEntities/$(entityId)).data.isPublished == true &&
+              isAgeVerified()
+            ) || isAdmin()
+          );
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entityId)
+          && (request.auth.uid == userId || isAdmin());
+      }
+    }
+
+    // 5. Trusted Admins Registry (/admins/{adminId})
     match /admins/{adminId} {
       allow get: if isVerifiedUser() && isValidId(adminId) && request.auth.uid == adminId && isBootstrappedOwner();
       allow list: if false;
@@ -378,7 +956,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 4. Startup Connection Probe (/test/{probeId})
+    // 6. Startup Connection Probe (/test/{probeId})
     match /test/{probeId} {
       allow get: if isValidId(probeId) && probeId == 'connection';
       allow list, write: if false;
