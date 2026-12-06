@@ -1,0 +1,824 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  CloudUpload,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Lock,
+  LogOut,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { BgmPreset, Entity, RealityTheme, SiteConfig } from '../types';
+import { BGM_TRACKS } from '../utils/bgmEngine';
+import { DEFAULT_DISPLAY_SETTINGS, validateSiteLinks } from '../utils/archiveLogic';
+import { DisplayImageEditor } from './DisplayImageEditor';
+import { TagManagerPanel } from './TagManagerPanel';
+
+const SITE_DISPLAY_PRESETS: Array<{ label: string; url: string }> = [
+  {
+    label: 'Nét Lam Lục Dực',
+    url: '/src/assets/images/original_seraph_klein_lineart_1796485223900.jpg',
+  },
+  {
+    label: 'Chí Thiên Điện Trụ',
+    url: '/src/assets/images/seraph_powerline_angel_1796480209295.jpg',
+  },
+  {
+    label: 'Bản Khắc Đồng Tử',
+    url: '/src/assets/images/original_riso_ink_ophanim_1796485223419.jpg',
+  },
+  {
+    label: 'Đình Lưu Số 0',
+    url: '/src/assets/images/liminal_bus_stop_zero_1796480211427.jpg',
+  },
+  {
+    label: 'Thập Nhị Kính',
+    url: '/src/assets/images/twelve_eyed_sign_warden_1796480210911.jpg',
+  },
+  {
+    label: 'Ngân Dực Ga Khuya',
+    url: '/src/assets/images/abandoned_station_seraph_1796480211378.jpg',
+  },
+];
+
+const DEFAULT_GATE_ARTWORK_URL = '/src/assets/images/original_seraph_klein_lineart_1796485223900.jpg';
+
+interface OwnerAdminModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  user: User | null;
+  isOwner: boolean;
+  isCloudSynced: boolean;
+  siteConfig: SiteConfig;
+  entities: Entity[];
+  availableTags: string[];
+  onSignInOwner: () => Promise<void>;
+  onSignOutOwner: () => Promise<void>;
+  onSaveSiteConfig: (nextConfig: SiteConfig) => Promise<void>;
+  onSeedCloudArchive: () => Promise<void>;
+  onOpenNewEntity: () => void;
+  onAddTag: (rawTag: string) => Promise<void>;
+  onRenameTag: (oldTag: string, newRawTag: string) => Promise<void>;
+  onDeleteTag: (tag: string) => Promise<void>;
+}
+
+export const OwnerAdminModal: React.FC<OwnerAdminModalProps> = ({
+  isOpen,
+  onClose,
+  user,
+  isOwner,
+  isCloudSynced,
+  siteConfig,
+  entities,
+  availableTags,
+  onSignInOwner,
+  onSignOutOwner,
+  onSaveSiteConfig,
+  onSeedCloudArchive,
+  onOpenNewEntity,
+  onAddTag,
+  onRenameTag,
+  onDeleteTag,
+}) => {
+  const [draft, setDraft] = useState<SiteConfig>(siteConfig);
+  const [activeDisplayTab, setActiveDisplayTab] = useState<'gate' | 'hero'>('gate');
+  const [linkErrors, setLinkErrors] = useState<Record<string, string>>({});
+  const [isBusy, setIsBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setDraft(siteConfig);
+      setLinkErrors({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  useEffect(() => {
+    setDraft((prev) => ({ ...prev, customTags: siteConfig.customTags }));
+  }, [siteConfig.customTags]);
+
+  if (!isOpen) return null;
+
+  const handleLogin = async () => {
+    setIsBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await onSignInOwner();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể xác thực tài khoản Google.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSaveConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner) return;
+
+    const mergedDraft: SiteConfig = {
+      ...draft,
+      customTags: siteConfig.customTags,
+    };
+
+    const linkCheck = validateSiteLinks(mergedDraft);
+    if (!linkCheck.valid) {
+      setLinkErrors(linkCheck.errors);
+      setErrorMsg('Vui lòng kiểm tra lại định dạng đường dẫn https:// bên dưới.');
+      return;
+    }
+
+    setLinkErrors({});
+    setIsBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await onSaveSiteConfig(mergedDraft);
+      setStatusMsg('Đã lưu cấu hình trang web và liên kết hướng dẫn lên đám mây công khai.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể lưu cấu hình trang web.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleSeedCloud = async () => {
+    if (!isOwner) return;
+    setIsBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await onSeedCloudArchive();
+      setStatusMsg('Đã đồng bộ 8 hồ sơ gốc và cấu hình mặc định lên cơ sở dữ liệu đám mây.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Đồng bộ dữ liệu gốc thất bại.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070B19]/80 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="owner-portal-title"
+    >
+      <div className="w-full max-w-3xl bg-white dark:bg-[#080E22] border-2 border-[#070B19] dark:border-[#60A5FA] shadow-[8px_8px_0px_#002BFF] overflow-hidden my-auto max-h-[92vh] flex flex-col">
+        {/* Window Title Bar */}
+        <div className="liquid-chrome-bar flex items-center justify-between px-3.5 py-2 border-b-2 border-[#070B19] dark:border-[#60A5FA] text-white shrink-0">
+          <div className="flex items-center gap-2 font-tech text-xs font-bold">
+            <Lock className="w-3.5 h-3.5" />
+            <span id="owner-portal-title">CỔNG QUẢN TRỊ CHỦ QUÁN · BẢO MẬT ĐỘC QUYỀN</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-2 py-0.5 bg-[#E11D48] text-white font-tech text-xs font-bold hover:opacity-90"
+            aria-label="Đóng cổng quản trị chủ quán"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+          {!user ? (
+            <div className="py-6 text-center space-y-4">
+              <div className="w-12 h-12 mx-auto border-2 border-[#002BFF] bg-[#002BFF]/10 flex items-center justify-center">
+                <ShieldCheck className="w-6 h-6 text-[#002BFF] dark:text-[#60A5FA]" />
+              </div>
+              <h2 className="font-pixel text-2xl font-bold text-[#070B19] dark:text-white">
+                Xác Thực Chủ Sở Hữu Lưu Trữ Quán
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+                Khách lữ hành trên trang web chỉ có quyền xem, sao chép hồ sơ nhân vật và nghe nhạc nền. Quyền thêm mới, chỉnh sửa nhân vật và tùy biến giao diện được khóa bảo mật riêng cho tài khoản Chủ Quán.
+              </p>
+
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={handleLogin}
+                  disabled={isBusy}
+                  className="gsi-material-button"
+                >
+                  <div className="gsi-material-button-state" />
+                  <div className="gsi-material-button-content-wrapper">
+                    <div className="gsi-material-button-icon">
+                      <svg
+                        version="1.1"
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 48 48"
+                        style={{ display: 'block' }}
+                      >
+                        <path
+                          fill="#EA4335"
+                          d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                        />
+                        <path
+                          fill="#4285F4"
+                          d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                        />
+                        <path fill="none" d="M0 0h48v48H0z" />
+                      </svg>
+                    </div>
+                    <span className="gsi-material-button-contents">
+                      {isBusy ? 'Đang xác thực...' : 'Đăng nhập Google Chủ Quán'}
+                    </span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          ) : !isOwner ? (
+            <div className="p-5 bg-[#F8FAFC] dark:bg-[#050814] border-2 border-[#E11D48] space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-pixel text-lg font-bold text-[#E11D48]">
+                    Chế Độ Khách Lữ Hành (Chỉ Đọc)
+                  </div>
+                  <p className="font-tech text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Đang đăng nhập: {user.email}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOutOwner}
+                  className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 font-sans text-xs font-semibold hover:border-[#E11D48] hover:text-[#E11D48] inline-flex items-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Đăng Xuất</span>
+                </button>
+              </div>
+              <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                Tài khoản này không phải Chủ Sở Hữu Lưu Trữ Quán. Quyền chỉnh sửa nội dung trang web, đăng tải hoặc xóa nhân vật đã được khóa cứng trên máy chủ cơ sở dữ liệu.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Verified Owner Header & Quick Actions */}
+              <div className="p-4 bg-[#F8FAFC] dark:bg-[#050814] border-2 border-[#002BFF] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-[#002BFF] dark:text-[#60A5FA]" />
+                    <div>
+                      <div className="font-pixel text-base font-bold text-[#070B19] dark:text-white">
+                        Quyền Chủ Quán Đã Mở Khóa
+                      </div>
+                      <div className="font-tech text-[11px] text-slate-600 dark:text-slate-400">
+                        {user.email} · {isCloudSynced ? 'Đang đồng bộ trực tiếp Firestore' : 'Chưa khởi tạo bản ghi gốc trên mây'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onSignOutOwner}
+                    className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 font-sans text-xs font-semibold hover:border-[#E11D48] hover:text-[#E11D48] inline-flex items-center gap-1.5"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Khóa Lại & Đăng Xuất</span>
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenNewEntity();
+                    }}
+                    className="px-3.5 py-2 bg-[#002BFF] text-white font-sans text-xs font-bold hover:bg-[#1D4ED8] inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Thêm Nhân Vật Mới</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSeedCloud}
+                    disabled={isBusy}
+                    className="px-3.5 py-2 bg-[#070B19] dark:bg-[#1E3A8A] text-white font-sans text-xs font-bold hover:bg-[#002BFF] disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5 text-[#60A5FA]" />
+                    <span>Đồng Bộ 8 Hồ Sơ Gốc Lên Đám Mây</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Site Configuration Editor */}
+              <form onSubmit={handleSaveConfig} className="space-y-4">
+                {/* Admin Guide Google Docs & Default Google AI Studio Links */}
+                <div className="p-4 border-2 border-[#002BFF] bg-[#F8FAFC] dark:bg-[#050814] space-y-3">
+                  <div className="flex items-center gap-2 font-pixel text-base font-bold text-[#002BFF] dark:text-[#60A5FA]">
+                    <BookOpen className="w-4 h-4 text-[#E11D48]" />
+                    <span>Gắn Link Google Docs Hướng Dẫn & Google AI Studio</span>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="cfg-guide-doc-url"
+                      className="flex items-center gap-1.5 font-sans text-xs font-bold mb-1"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-[#002BFF]" />
+                      <span>Link Google Docs Hướng Dẫn (Do Chủ Quán Viết)</span>
+                    </label>
+                    <input
+                      id="cfg-guide-doc-url"
+                      type="url"
+                      value={draft.guideDocUrl || ''}
+                      onChange={(e) => setDraft({ ...draft, guideDocUrl: e.target.value })}
+                      placeholder="https://docs.google.com/document/d/..."
+                      className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Hiển thị ở nút HƯỚNG DẪN trên thanh đầu trang và trong chi tiết nhân vật để khách bấm đọc hướng dẫn.
+                    </p>
+                    {linkErrors.guideDocUrl && (
+                      <p className="mt-1 text-xs text-[#E11D48] font-sans">{linkErrors.guideDocUrl}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="cfg-ai-studio-url"
+                      className="flex items-center gap-1.5 font-sans text-xs font-bold mb-1"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-[#E11D48]" />
+                      <span>Link Google AI Studio Mặc Định (Dự Án / Kho Prompt)</span>
+                    </label>
+                    <input
+                      id="cfg-ai-studio-url"
+                      type="url"
+                      value={draft.aiStudioUrl || ''}
+                      onChange={(e) => setDraft({ ...draft, aiStudioUrl: e.target.value })}
+                      placeholder="https://aistudio.google.com/..."
+                      className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Dùng làm link dự phòng cho nút LẤY LINK GG AI STUDIO nếu nhân vật chưa gắn link riêng.
+                    </p>
+                    {linkErrors.aiStudioUrl && (
+                      <p className="mt-1 text-xs text-[#E11D48] font-sans">{linkErrors.aiStudioUrl}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Site Display Images Editor (Gate & Main Archive Hero) */}
+                <div className="p-4 border-2 border-[#070B19] dark:border-[#38BDF8] bg-[#F8FAFC] dark:bg-[#050814] space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-pixel text-base font-bold text-[#002BFF] dark:text-[#60A5FA]">
+                      <ImageIcon className="w-4 h-4 text-[#E11D48]" />
+                      <span>Chỉnh Sửa Ảnh Display Trang Chủ (Cổng Vào &amp; Đại Sảnh)</span>
+                    </div>
+
+                    <div className="inline-flex border border-[#070B19] dark:border-slate-700 bg-white dark:bg-[#080E22]">
+                      <button
+                        type="button"
+                        onClick={() => setActiveDisplayTab('gate')}
+                        className={`px-2.5 py-1 font-tech text-[11px] font-bold transition-colors ${
+                          activeDisplayTab === 'gate'
+                            ? 'bg-[#002BFF] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-[#002BFF]'
+                        }`}
+                      >
+                        Ảnh Cổng Vào 04:44
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveDisplayTab('hero')}
+                        className={`px-2.5 py-1 font-tech text-[11px] font-bold transition-colors ${
+                          activeDisplayTab === 'hero'
+                            ? 'bg-[#002BFF] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-[#002BFF]'
+                        }`}
+                      >
+                        Ảnh Đại Sảnh
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeDisplayTab === 'gate' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                      <div className="md:col-span-6 space-y-2.5">
+                        <div>
+                          <label
+                            htmlFor="cfg-gate-display-url"
+                            className="block font-sans text-xs font-bold mb-1"
+                          >
+                            Link Ảnh Display Màn Hình Cổng Vào (URL https:// hoặc Kho Tranh)
+                          </label>
+                          <input
+                            id="cfg-gate-display-url"
+                            type="text"
+                            value={draft.gateDisplayImageUrl || ''}
+                            onChange={(e) =>
+                              setDraft({ ...draft, gateDisplayImageUrl: e.target.value })
+                            }
+                            placeholder={DEFAULT_GATE_ARTWORK_URL}
+                            className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                          />
+                          {linkErrors.gateDisplayImageUrl && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {linkErrors.gateDisplayImageUrl}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <span className="block font-sans text-[11px] font-bold mb-1 text-slate-600 dark:text-slate-300">
+                            Chọn Nhanh Từ Kho Tranh Nguyên Bản:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {SITE_DISPLAY_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setDraft({ ...draft, gateDisplayImageUrl: preset.url })
+                                }
+                                className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] hover:border-[#002BFF] truncate"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              gateDisplayImageUrl: '',
+                              gateDisplayPosX: DEFAULT_DISPLAY_SETTINGS.posX,
+                              gateDisplayPosY: DEFAULT_DISPLAY_SETTINGS.posY,
+                              gateDisplayScale: DEFAULT_DISPLAY_SETTINGS.scale,
+                            })
+                          }
+                          className="px-2.5 py-1.5 border border-[#E11D48]/60 text-[#E11D48] font-tech text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#E11D48] hover:text-white transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Khôi Phục Ảnh Cổng Mặc Định</span>
+                        </button>
+                      </div>
+
+                      <div className="md:col-span-6">
+                        <DisplayImageEditor
+                          imageUrl={draft.gateDisplayImageUrl?.trim() || DEFAULT_GATE_ARTWORK_URL}
+                          name="Ảnh Cổng Vào 04:44"
+                          entityId="GATE-00"
+                          posX={draft.gateDisplayPosX}
+                          posY={draft.gateDisplayPosY}
+                          scale={draft.gateDisplayScale}
+                          showFitToggle={false}
+                          aspectClass="aspect-[16/9]"
+                          idPrefix="gate-display"
+                          onChange={(next) =>
+                            setDraft({
+                              ...draft,
+                              gateDisplayPosX: next.posX,
+                              gateDisplayPosY: next.posY,
+                              gateDisplayScale: next.scale,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                      <div className="md:col-span-6 space-y-2.5">
+                        <div>
+                          <label
+                            htmlFor="cfg-hero-display-url"
+                            className="block font-sans text-xs font-bold mb-1"
+                          >
+                            Link Ảnh Display Đại Sảnh (Để trống sẽ dùng Đồ Họa Biển Báo SVG)
+                          </label>
+                          <input
+                            id="cfg-hero-display-url"
+                            type="text"
+                            value={draft.heroDisplayImageUrl || ''}
+                            onChange={(e) =>
+                              setDraft({ ...draft, heroDisplayImageUrl: e.target.value })
+                            }
+                            placeholder="https://... hoặc chọn Kho Tranh Mẫu"
+                            className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                          />
+                          {linkErrors.heroDisplayImageUrl && (
+                            <p className="mt-1 text-xs text-[#E11D48] font-sans">
+                              {linkErrors.heroDisplayImageUrl}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <span className="block font-sans text-[11px] font-bold mb-1 text-slate-600 dark:text-slate-300">
+                            Chọn Nhanh Từ Kho Tranh Nguyên Bản:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {SITE_DISPLAY_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setDraft({ ...draft, heroDisplayImageUrl: preset.url })
+                                }
+                                className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080E22] hover:border-[#002BFF] truncate"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              heroDisplayImageUrl: '',
+                              heroDisplayPosX: DEFAULT_DISPLAY_SETTINGS.posX,
+                              heroDisplayPosY: DEFAULT_DISPLAY_SETTINGS.posY,
+                              heroDisplayScale: DEFAULT_DISPLAY_SETTINGS.scale,
+                            })
+                          }
+                          className="px-2.5 py-1.5 border border-[#E11D48]/60 text-[#E11D48] font-tech text-[11px] font-bold inline-flex items-center gap-1 hover:bg-[#E11D48] hover:text-white transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Dùng Đồ Họa Biển Báo SVG Mặc Định</span>
+                        </button>
+                      </div>
+
+                      <div className="md:col-span-6">
+                        <DisplayImageEditor
+                          imageUrl={draft.heroDisplayImageUrl?.trim() || undefined}
+                          name="Ảnh Đại Sảnh Lưu Trữ"
+                          entityId="HERO-00"
+                          posX={draft.heroDisplayPosX}
+                          posY={draft.heroDisplayPosY}
+                          scale={draft.heroDisplayScale}
+                          showFitToggle={false}
+                          aspectClass="aspect-[16/10]"
+                          idPrefix="hero-display"
+                          emptyFallback={
+                            <div className="w-full h-full bg-gradient-to-br from-[#002BFF] via-[#1D4ED8] to-[#070B19] flex flex-col items-center justify-center p-4 text-center text-white">
+                              <span className="font-pixel text-sm font-bold text-sky-200">
+                                ĐANG DÙNG BIỂN BÁO SVG MẶC ĐỊNH
+                              </span>
+                              <span className="font-tech text-[10px] text-white/75 mt-1">
+                                Dán link ảnh https:// hoặc chọn tranh mẫu bên trái để thay thế ảnh hiển thị Đại Sảnh.
+                              </span>
+                            </div>
+                          }
+                          onChange={(next) =>
+                            setDraft({
+                              ...draft,
+                              heroDisplayPosX: next.posX,
+                              heroDisplayPosY: next.posY,
+                              heroDisplayScale: next.scale,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Owner Tag Management (Add / Rename / Delete Existing Tags) */}
+                <TagManagerPanel
+                  tags={availableTags}
+                  entities={entities}
+                  onAddTag={onAddTag}
+                  onRenameTag={onRenameTag}
+                  onDeleteTag={onDeleteTag}
+                />
+
+                <div className="flex items-center gap-2 font-pixel text-lg font-bold text-[#070B19] dark:text-white pt-1">
+                  <Sparkles className="w-4 h-4 text-[#E11D48]" />
+                  <span>Tùy Chỉnh Văn Bản, Giao Diện &amp; Nhạc Nền Toàn Trang</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="cfg-brand-title" className="block font-sans text-xs font-bold mb-1">
+                      Tên Thương Hiệu Nền Tảng
+                    </label>
+                    <input
+                      id="cfg-brand-title"
+                      type="text"
+                      value={draft.brandTitle}
+                      onChange={(e) => setDraft({ ...draft, brandTitle: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cfg-brand-sub" className="block font-sans text-xs font-bold mb-1">
+                      Dòng Yết Thị Phụ Đề
+                    </label>
+                    <input
+                      id="cfg-brand-sub"
+                      type="text"
+                      value={draft.brandSubtitle}
+                      onChange={(e) => setDraft({ ...draft, brandSubtitle: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="cfg-gate-head" className="block font-sans text-xs font-bold mb-1">
+                      Tiêu Đề Màn Hình Mở Đầu
+                    </label>
+                    <input
+                      id="cfg-gate-head"
+                      type="text"
+                      value={draft.gateHeadline}
+                      onChange={(e) => setDraft({ ...draft, gateHeadline: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cfg-gate-btn" className="block font-sans text-xs font-bold mb-1">
+                      Nhãn Nút Bước Vào
+                    </label>
+                    <input
+                      id="cfg-gate-btn"
+                      type="text"
+                      value={draft.gateButtonLabel}
+                      onChange={(e) => setDraft({ ...draft, gateButtonLabel: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-gate-sub" className="block font-sans text-xs font-bold mb-1">
+                    Lời Tựa Màn Hình Mở Đầu
+                  </label>
+                  <textarea
+                    id="cfg-gate-sub"
+                    rows={2}
+                    value={draft.gateSubtext}
+                    onChange={(e) => setDraft({ ...draft, gateSubtext: e.target.value })}
+                    className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-hero-head" className="block font-sans text-xs font-bold mb-1">
+                    Tiêu Đề Đại Sảnh Lưu Trữ
+                  </label>
+                  <input
+                    id="cfg-hero-head"
+                    type="text"
+                    value={draft.heroHeadline}
+                    onChange={(e) => setDraft({ ...draft, heroHeadline: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-hero-desc" className="block font-sans text-xs font-bold mb-1">
+                    Lời Dẫn Đại Sảnh Lưu Trữ
+                  </label>
+                  <textarea
+                    id="cfg-hero-desc"
+                    rows={2}
+                    value={draft.heroDescription}
+                    onChange={(e) => setDraft({ ...draft, heroDescription: e.target.value })}
+                    className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label htmlFor="cfg-default-theme" className="block font-sans text-xs font-bold mb-1">
+                      Giao Diện Mặc Định
+                    </label>
+                    <select
+                      id="cfg-default-theme"
+                      value={draft.defaultTheme}
+                      onChange={(e) =>
+                        setDraft({ ...draft, defaultTheme: e.target.value as RealityTheme })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                    >
+                      <option value="daylight">Bạch Nhật Biển Báo</option>
+                      <option value="risograph">Bản Khắc Mực Lam</option>
+                      <option value="midnight">Tĩnh Điện Đêm Thâu</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="cfg-bgm-preset" className="block font-sans text-xs font-bold mb-1">
+                      Nhạc Nền Mặc Định
+                    </label>
+                    <select
+                      id="cfg-bgm-preset"
+                      value={draft.bgmPreset}
+                      onChange={(e) =>
+                        setDraft({ ...draft, bgmPreset: e.target.value as BgmPreset })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                    >
+                      {BGM_TRACKS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="cfg-bgm-vol" className="block font-sans text-xs font-bold mb-1">
+                      Âm Lượng Mặc Định: {draft.bgmVolume}%
+                    </label>
+                    <input
+                      id="cfg-bgm-vol"
+                      type="range"
+                      min={10}
+                      max={95}
+                      value={draft.bgmVolume}
+                      onChange={(e) =>
+                        setDraft({ ...draft, bgmVolume: parseInt(e.target.value, 10) })
+                      }
+                      className="w-full mt-2 accent-[#002BFF]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-footer-note" className="block font-sans text-xs font-bold mb-1">
+                    Dòng Chữ Bản Quyền Chân Trang
+                  </label>
+                  <input
+                    id="cfg-footer-note"
+                    type="text"
+                    value={draft.footerNote}
+                    onChange={(e) => setDraft({ ...draft, footerNote: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 border border-slate-300 dark:border-slate-700 font-sans text-xs font-semibold"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isBusy}
+                    className="px-5 py-2.5 bg-[#002BFF] text-white font-sans text-xs font-bold hover:bg-[#1D4ED8] disabled:opacity-50 inline-flex items-center gap-1.5 shadow-[4px_4px_0px_#070B19]"
+                  >
+                    {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    <span>Lưu Cấu Hình Công Khai</span>
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+
+          {statusMsg && (
+            <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-[#002BFF] font-sans text-xs text-[#002BFF] dark:text-[#93C5FD]">
+              {statusMsg}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-[#E11D48] font-sans text-xs text-[#E11D48]">
+              {errorMsg}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

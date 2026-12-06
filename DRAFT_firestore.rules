@@ -1,0 +1,378 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 & Safety Net: Default-deny catch-all at top of ruleset
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerifiedUser() && request.auth.token.email == 'qtieu9473@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedOwner() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalHttpsUrl(data, field) {
+      return !(field in data) || (
+        data[field] is string
+        && data[field].size() >= 1
+        && data[field].size() <= 2048
+        && data[field].matches('^https://.*')
+      );
+    }
+
+    function isOptionalDisplayUrl(data, field) {
+      return !(field in data) || (
+        data[field] is string
+        && data[field].size() >= 1
+        && data[field].size() <= 2048
+        && data[field].matches('^(https://.*|/src/assets/images/.*)$')
+      );
+    }
+
+    function isOptionalIntRange(data, field, minVal, maxVal) {
+      return !(field in data) || (
+        data[field] is int
+        && data[field] >= minVal
+        && data[field] <= maxVal
+      );
+    }
+
+    // Validation Blueprint: ArchiveEntity
+    function isValidArchiveEntity(data) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'mode',
+          'anomalyClass',
+          'syncRate',
+          'tagline',
+          'appearance',
+          'personality',
+          'lore',
+          'greeting',
+          'author',
+          'coordinates',
+          'tags',
+          'isPublished',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'jpSubtitle',
+          'mode',
+          'anomalyClass',
+          'syncRate',
+          'tagline',
+          'appearance',
+          'personality',
+          'lore',
+          'greeting',
+          'secretThought',
+          'author',
+          'coordinates',
+          'tags',
+          'avatarUrl',
+          'avatarPosX',
+          'avatarPosY',
+          'avatarScale',
+          'avatarFit',
+          'videoUrl',
+          'aiStudioUrl',
+          'guideDocUrl',
+          'svgArtVariant',
+          'isPublished',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 4 && data.id.size() <= 24 && data.id.matches('^#[A-Z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && (!('jpSubtitle' in data) || (data.jpSubtitle is string && data.jpSubtitle.size() >= 1 && data.jpSubtitle.size() <= 120))
+        && data.mode is string && (data.mode == 'VESSEL // 1:1' || data.mode == 'LIMINAL // OPW')
+        && data.anomalyClass is string && (data.anomalyClass == 'Safe' || data.anomalyClass == 'Euclid' || data.anomalyClass == 'Seraphic')
+        && data.syncRate is int && data.syncRate >= 0 && data.syncRate <= 100
+        && data.tagline is string && data.tagline.size() >= 6 && data.tagline.size() <= 280
+        && data.appearance is string && data.appearance.size() >= 2 && data.appearance.size() <= 1200
+        && data.personality is string && data.personality.size() >= 2 && data.personality.size() <= 1200
+        && data.lore is string && data.lore.size() >= 15 && data.lore.size() <= 4000
+        && data.greeting is string && data.greeting.size() >= 10 && data.greeting.size() <= 3000
+        && (!('secretThought' in data) || (data.secretThought is string && data.secretThought.size() >= 4 && data.secretThought.size() <= 800))
+        && data.author is string && data.author.size() >= 2 && data.author.size() <= 60
+        && data.coordinates is string && data.coordinates.size() >= 3 && data.coordinates.size() <= 60
+        && data.tags is list && data.tags.size() >= 1 && data.tags.size() <= 15
+        && data.tags[0] is string && data.tags[0].size() >= 2 && data.tags[0].size() <= 40
+        && isOptionalDisplayUrl(data, 'avatarUrl')
+        && isOptionalIntRange(data, 'avatarPosX', 0, 100)
+        && isOptionalIntRange(data, 'avatarPosY', 0, 100)
+        && isOptionalIntRange(data, 'avatarScale', 100, 250)
+        && (!('avatarFit' in data) || (data.avatarFit is string && (data.avatarFit == 'cover' || data.avatarFit == 'contain')))
+        && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 2048))
+        && isOptionalHttpsUrl(data, 'aiStudioUrl')
+        && isOptionalHttpsUrl(data, 'guideDocUrl')
+        && (!('svgArtVariant' in data) || (
+          data.svgArtVariant is string && (
+            data.svgArtVariant == 'chrome-signage' ||
+            data.svgArtVariant == 'klein-wings' ||
+            data.svgArtVariant == 'riso-ophanim' ||
+            data.svgArtVariant == 'ocular-semaphore' ||
+            data.svgArtVariant == 'pole-labyrinth' ||
+            data.svgArtVariant == 'seraph-sigil'
+          )
+        ))
+        && data.isPublished is bool
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SiteConfig
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll([
+          'brandTitle',
+          'brandSubtitle',
+          'gateHeadline',
+          'gateSubtext',
+          'gateButtonLabel',
+          'heroHeadline',
+          'heroDescription',
+          'footerNote',
+          'defaultTheme',
+          'bgmPreset',
+          'bgmVolume',
+          'customTags',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'brandTitle',
+          'brandSubtitle',
+          'gateHeadline',
+          'gateSubtext',
+          'gateButtonLabel',
+          'heroHeadline',
+          'heroDescription',
+          'footerNote',
+          'defaultTheme',
+          'bgmPreset',
+          'bgmVolume',
+          'customTags',
+          'guideDocUrl',
+          'aiStudioUrl',
+          'gateDisplayImageUrl',
+          'gateDisplayPosX',
+          'gateDisplayPosY',
+          'gateDisplayScale',
+          'heroDisplayImageUrl',
+          'heroDisplayPosX',
+          'heroDisplayPosY',
+          'heroDisplayScale',
+          'ownerId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.brandTitle is string && data.brandTitle.size() >= 2 && data.brandTitle.size() <= 80
+        && data.brandSubtitle is string && data.brandSubtitle.size() >= 2 && data.brandSubtitle.size() <= 160
+        && data.gateHeadline is string && data.gateHeadline.size() >= 4 && data.gateHeadline.size() <= 180
+        && data.gateSubtext is string && data.gateSubtext.size() >= 10 && data.gateSubtext.size() <= 600
+        && data.gateButtonLabel is string && data.gateButtonLabel.size() >= 2 && data.gateButtonLabel.size() <= 60
+        && data.heroHeadline is string && data.heroHeadline.size() >= 4 && data.heroHeadline.size() <= 180
+        && data.heroDescription is string && data.heroDescription.size() >= 10 && data.heroDescription.size() <= 600
+        && data.footerNote is string && data.footerNote.size() >= 4 && data.footerNote.size() <= 200
+        && data.defaultTheme is string && (
+          data.defaultTheme == 'daylight' ||
+          data.defaultTheme == 'risograph' ||
+          data.defaultTheme == 'midnight'
+        )
+        && data.bgmPreset is string && (
+          data.bgmPreset == 'seraphic-chime' ||
+          data.bgmPreset == 'dusk-organ' ||
+          data.bgmPreset == 'rain-wire'
+        )
+        && data.bgmVolume is int && data.bgmVolume >= 0 && data.bgmVolume <= 100
+        && data.customTags is list && data.customTags.size() >= 1 && data.customTags.size() <= 60
+        && data.customTags[0] is string && data.customTags[0].size() >= 2 && data.customTags[0].size() <= 40
+        && isOptionalHttpsUrl(data, 'guideDocUrl')
+        && isOptionalHttpsUrl(data, 'aiStudioUrl')
+        && isOptionalDisplayUrl(data, 'gateDisplayImageUrl')
+        && isOptionalIntRange(data, 'gateDisplayPosX', 0, 100)
+        && isOptionalIntRange(data, 'gateDisplayPosY', 0, 100)
+        && isOptionalIntRange(data, 'gateDisplayScale', 100, 250)
+        && isOptionalDisplayUrl(data, 'heroDisplayImageUrl')
+        && isOptionalIntRange(data, 'heroDisplayPosX', 0, 100)
+        && isOptionalIntRange(data, 'heroDisplayPosY', 0, 100)
+        && isOptionalIntRange(data, 'heroDisplayScale', 100, 250)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminRecord
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'role', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.role is string && data.role == 'owner'
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Archive Entities Collection (/entities/{entityId})
+    match /entities/{entityId} {
+      allow get: if isValidId(entityId) && (existing().isPublished == true || isAdmin());
+      allow list: if existing().isPublished == true || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(entityId)
+        && isValidArchiveEntity(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(entityId)
+        && isValidArchiveEntity(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && (
+          // Action 1: Edit Character Dossier, Display Image Framing, or External Links
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'jpSubtitle',
+            'mode',
+            'anomalyClass',
+            'syncRate',
+            'tagline',
+            'appearance',
+            'personality',
+            'lore',
+            'greeting',
+            'secretThought',
+            'author',
+            'coordinates',
+            'tags',
+            'avatarUrl',
+            'avatarPosX',
+            'avatarPosY',
+            'avatarScale',
+            'avatarFit',
+            'videoUrl',
+            'aiStudioUrl',
+            'guideDocUrl',
+            'svgArtVariant',
+            'isPublished',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(entityId) && isAdmin();
+    }
+
+    // 2. Site Configuration Collection (/siteConfig/{configId})
+    match /siteConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(configId)
+        && configId == 'main'
+        && isValidSiteConfig(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(configId)
+        && configId == 'main'
+        && isValidSiteConfig(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'brandTitle',
+            'brandSubtitle',
+            'gateHeadline',
+            'gateSubtext',
+            'gateButtonLabel',
+            'heroHeadline',
+            'heroDescription',
+            'footerNote',
+            'defaultTheme',
+            'bgmPreset',
+            'bgmVolume',
+            'customTags',
+            'guideDocUrl',
+            'aiStudioUrl',
+            'gateDisplayImageUrl',
+            'gateDisplayPosX',
+            'gateDisplayPosY',
+            'gateDisplayScale',
+            'heroDisplayImageUrl',
+            'heroDisplayPosX',
+            'heroDisplayPosY',
+            'heroDisplayScale',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. Trusted Admins Registry (/admins/{adminId})
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && request.auth.uid == adminId && isBootstrappedOwner();
+      allow list: if false;
+
+      allow create: if isBootstrappedOwner()
+        && isValidId(adminId)
+        && request.auth.uid == adminId
+        && isValidAdminRecord(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // 4. Startup Connection Probe (/test/{probeId})
+    match /test/{probeId} {
+      allow get: if isValidId(probeId) && probeId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

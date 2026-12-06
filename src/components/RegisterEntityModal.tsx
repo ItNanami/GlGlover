@@ -1,0 +1,749 @@
+import React, { useEffect, useState } from 'react';
+import { Eye, Loader2, Plus, Upload, X } from 'lucide-react';
+import type {
+  AnomalyClass,
+  Entity,
+  EntityDraft,
+  EntityMode,
+  ImageFitMode,
+  SvgArtVariant,
+} from '../types';
+import {
+  DEFAULT_DISPLAY_SETTINGS,
+  normalizeDisplaySettings,
+  normalizeTag,
+  validateEntityDraft,
+} from '../utils/archiveLogic';
+import { DisplayImageEditor } from './DisplayImageEditor';
+
+interface RegisterEntityModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  isOwner: boolean;
+  availableTags: string[];
+  editingEntity?: Entity | null;
+  prefillDraft?: Partial<Entity> | null;
+  onSaveEntity: (
+    draft: EntityDraft,
+    newlyCreatedTags: string[],
+    editingEntityId?: string
+  ) => Promise<void>;
+}
+
+const PRESET_PORTRAITS: Array<{
+  label: string;
+  avatarUrl?: string;
+  svgArtVariant?: SvgArtVariant;
+}> = [
+  {
+    label: 'Chí Thiên Điện Trụ',
+    avatarUrl: '/src/assets/images/seraph_powerline_angel_1796480209295.jpg',
+  },
+  {
+    label: 'Nét Lam Lục Dực',
+    avatarUrl: '/src/assets/images/original_seraph_klein_lineart_1796485223900.jpg',
+  },
+  {
+    label: 'Bản Khắc Đồng Tử',
+    avatarUrl: '/src/assets/images/original_riso_ink_ophanim_1796485223419.jpg',
+  },
+  {
+    label: 'Đình Lưu Số 0',
+    avatarUrl: '/src/assets/images/liminal_bus_stop_zero_1796480211427.jpg',
+  },
+  {
+    label: 'Thập Nhị Kính',
+    avatarUrl: '/src/assets/images/twelve_eyed_sign_warden_1796480210911.jpg',
+  },
+  {
+    label: 'Ngân Dực Ga Khuya',
+    avatarUrl: '/src/assets/images/abandoned_station_seraph_1796480211378.jpg',
+  },
+  { label: 'Biển Báo Bạc Lỏng', svgArtVariant: 'chrome-signage' },
+  { label: 'Đồ Hình Bộ Hành', svgArtVariant: 'ocular-semaphore' },
+  { label: 'Hành Lang 4096', svgArtVariant: 'pole-labyrinth' },
+  { label: 'Ấn Ký Lục Dực', svgArtVariant: 'klein-wings' },
+];
+
+export const RegisterEntityModal: React.FC<RegisterEntityModalProps> = ({
+  isOpen,
+  onClose,
+  isOwner,
+  availableTags,
+  editingEntity,
+  prefillDraft,
+  onSaveEntity,
+}) => {
+  const [name, setName] = useState('');
+  const [jpSubtitle, setJpSubtitle] = useState('');
+  const [mode, setMode] = useState<EntityMode>('VESSEL // 1:1');
+  const [anomalyClass, setAnomalyClass] = useState<AnomalyClass>('Euclid');
+  const [syncRate, setSyncRate] = useState<number>(92);
+  const [author, setAuthor] = useState('Chủ Quán Lưu Trữ');
+  const [coordinates, setCoordinates] = useState('35.7101° B · 139.8107° Đ');
+  const [tagline, setTagline] = useState('');
+  const [appearance, setAppearance] = useState('');
+  const [personality, setPersonality] = useState('');
+  const [lore, setLore] = useState('');
+  const [greeting, setGreeting] = useState('');
+  const [secretThought, setSecretThought] = useState('');
+  const [selectedTags, setSelectedTags] = useState<string[]>(['#Chí-Thiên', '#Điện-Trụ']);
+  const [customTagInput, setCustomTagInput] = useState('');
+  const [newTagsAdded, setNewTagsAdded] = useState<string[]>([]);
+
+  const [avatarUrl, setAvatarUrl] = useState<string>(PRESET_PORTRAITS[0].avatarUrl || '');
+  const [avatarPosX, setAvatarPosX] = useState<number>(DEFAULT_DISPLAY_SETTINGS.posX);
+  const [avatarPosY, setAvatarPosY] = useState<number>(DEFAULT_DISPLAY_SETTINGS.posY);
+  const [avatarScale, setAvatarScale] = useState<number>(DEFAULT_DISPLAY_SETTINGS.scale);
+  const [avatarFit, setAvatarFit] = useState<ImageFitMode>(DEFAULT_DISPLAY_SETTINGS.fit);
+  const [svgArtVariant, setSvgArtVariant] = useState<SvgArtVariant | undefined>(undefined);
+  const [aiStudioUrl, setAiStudioUrl] = useState('');
+  const [guideDocUrl, setGuideDocUrl] = useState('');
+
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrors({});
+    setSubmitError(null);
+
+    const source = editingEntity || prefillDraft;
+    if (source) {
+      setName(source.name || '');
+      setJpSubtitle(source.jpSubtitle || '');
+      setMode(source.mode === 'LIMINAL // OPW' ? 'LIMINAL // OPW' : 'VESSEL // 1:1');
+      setAnomalyClass(
+        source.anomalyClass === 'Safe' ||
+          source.anomalyClass === 'Euclid' ||
+          source.anomalyClass === 'Seraphic'
+          ? source.anomalyClass
+          : 'Euclid'
+      );
+      setSyncRate(typeof source.syncRate === 'number' ? source.syncRate : 92);
+      setAuthor(source.author || 'Chủ Quán Lưu Trữ');
+      setCoordinates(source.coordinates || '35.7101° B · 139.8107° Đ');
+      setTagline(source.tagline || '');
+      setAppearance(source.appearance || '');
+      setPersonality(source.personality || '');
+      setLore(source.lore || '');
+      setGreeting(source.greeting || '');
+      setSecretThought(source.secretThought || '');
+      setAiStudioUrl(source.aiStudioUrl || '');
+      setGuideDocUrl(source.guideDocUrl || '');
+      if (Array.isArray(source.tags) && source.tags.length > 0) {
+        const cleaned = source.tags.map(normalizeTag).filter(Boolean);
+        setSelectedTags(cleaned);
+        setNewTagsAdded(cleaned);
+      }
+      const displayNorm = normalizeDisplaySettings({
+        posX: source.avatarPosX,
+        posY: source.avatarPosY,
+        scale: source.avatarScale,
+        fit: source.avatarFit,
+      });
+      setAvatarPosX(displayNorm.posX);
+      setAvatarPosY(displayNorm.posY);
+      setAvatarScale(displayNorm.scale);
+      setAvatarFit(displayNorm.fit);
+
+      if (source.svgArtVariant) {
+        setSvgArtVariant(source.svgArtVariant);
+        setAvatarUrl('');
+      } else {
+        setSvgArtVariant(undefined);
+        setAvatarUrl(source.avatarUrl || PRESET_PORTRAITS[0].avatarUrl || '');
+      }
+    } else {
+      setName('');
+      setJpSubtitle('');
+      setMode('VESSEL // 1:1');
+      setAnomalyClass('Euclid');
+      setSyncRate(92);
+      setAuthor('Chủ Quán Lưu Trữ');
+      setCoordinates('35.7101° B · 139.8107° Đ');
+      setTagline('');
+      setAppearance('');
+      setPersonality('');
+      setLore('');
+      setGreeting('');
+      setSecretThought('');
+      setAiStudioUrl('');
+      setGuideDocUrl('');
+      setSelectedTags(['#Chí-Thiên', '#Điện-Trụ']);
+      setNewTagsAdded([]);
+      setSvgArtVariant(undefined);
+      setAvatarUrl(PRESET_PORTRAITS[0].avatarUrl || '');
+      setAvatarPosX(DEFAULT_DISPLAY_SETTINGS.posX);
+      setAvatarPosY(DEFAULT_DISPLAY_SETTINGS.posY);
+      setAvatarScale(DEFAULT_DISPLAY_SETTINGS.scale);
+      setAvatarFit(DEFAULT_DISPLAY_SETTINGS.fit);
+    }
+  }, [isOpen, editingEntity, prefillDraft]);
+
+  if (!isOpen || !isOwner) return null;
+
+  const toggleTag = (tag: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const handleAddCustomTag = () => {
+    const normalized = normalizeTag(customTagInput);
+    if (!normalized) return;
+    if (!selectedTags.some((t) => t.toLowerCase() === normalized.toLowerCase())) {
+      setSelectedTags((prev) => [...prev, normalized]);
+    }
+    if (!availableTags.some((t) => t.toLowerCase() === normalized.toLowerCase())) {
+      setNewTagsAdded((prev) => [...prev, normalized]);
+    }
+    setCustomTagInput('');
+  };
+
+  const handleTagKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddCustomTag();
+    }
+  };
+
+  const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setAvatarUrl(reader.result);
+        setSvgArtVariant(undefined);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedSecret = secretThought.trim();
+    const draft: EntityDraft = {
+      name: name.trim(),
+      jpSubtitle: jpSubtitle.trim() || undefined,
+      mode,
+      anomalyClass,
+      syncRate,
+      tagline: tagline.trim(),
+      appearance:
+        appearance.trim() || 'Chưa xác định hình tướng vật lý dưới mạng lưới điện cao thế.',
+      personality:
+        personality.trim() || 'Trầm mặc, tĩnh tại, lặng lẽ quan sát từ tầng dây trên cao.',
+      lore: lore.trim(),
+      greeting: greeting.trim(),
+      secretThought: trimmedSecret.length >= 4 ? trimmedSecret.slice(0, 800) : undefined,
+      author: author.trim() || 'Chủ Quán Lưu Trữ',
+      coordinates: coordinates.trim() || '35.7101° B · 139.8107° Đ',
+      tags: selectedTags,
+      avatarUrl: svgArtVariant ? undefined : avatarUrl.trim() || undefined,
+      avatarPosX,
+      avatarPosY,
+      avatarScale,
+      avatarFit,
+      aiStudioUrl: aiStudioUrl.trim() || undefined,
+      guideDocUrl: guideDocUrl.trim() || undefined,
+      svgArtVariant,
+    };
+
+    const check = validateEntityDraft(draft);
+    if (!check.valid) {
+      setErrors(check.errors);
+      return;
+    }
+
+    setErrors({});
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onSaveEntity(draft, newTagsAdded, editingEntity?.id);
+      onClose();
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const combinedTagOptions = Array.from(new Set([...availableTags, ...newTagsAdded]));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070B19]/80 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="register-entity-title"
+    >
+      <div className="retro-box w-full max-w-4xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
+        {/* Title Bar */}
+        <div className="retro-titlebar shrink-0">
+          <div className="flex items-center gap-2 font-bold">
+            <span className="text-[#FFE4E6]">✦</span>
+            <span id="register-entity-title">
+              {editingEntity
+                ? `BIÊN TẬP BIỂN BÁO · ${editingEntity.id}`
+                : 'KHẮC BIỂN BÁO // FORGE SIGNAGE // 標識作成'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-6 h-6 bg-white text-[#002BFF] border border-[#070B19] font-black text-base leading-none flex items-center justify-center hover:bg-[#E11D48] hover:text-white"
+            aria-label="Đóng cửa sổ Khắc Biển Báo"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 overflow-y-auto space-y-5 bg-[var(--bg-surface)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-dashed border-[var(--border)]">
+            <div>
+              <h2 className="font-pixel text-xl font-bold text-[var(--text-main)]">
+                {editingEntity ? 'Chỉnh Sửa Biển Báo Tần Số' : 'Khắc Biển Báo · Đăng Tải Hồ Sơ Mới'}
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Chỉ Chủ Quán mới có quyền Khắc Biển Báo. Hồ sơ sau khi niêm phong sẽ hiển thị công khai tới Người Qua Đường.
+              </p>
+            </div>
+          </div>
+
+          {submitError && (
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-[#E11D48] text-xs font-sans text-[#E11D48]">
+              {submitError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+            {/* Left: Form Inputs */}
+            <div className="md:col-span-8 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="entity-name-input" className="block font-sans text-xs font-bold mb-1">
+                    Danh Xưng Nhân Vật / Thực Thể *
+                  </label>
+                  <input
+                    id="entity-name-input"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ví dụ: HIKARI · Đệ Cửu Điện Trụ"
+                    className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                  {errors.name && (
+                    <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.name}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="entity-jp-input" className="block font-sans text-xs font-bold mb-1">
+                    Phụ Đề Hán-Việt / Minh Văn Phụ
+                  </label>
+                  <input
+                    id="entity-jp-input"
+                    type="text"
+                    value={jpSubtitle}
+                    onChange={(e) => setJpSubtitle(e.target.value)}
+                    placeholder="Ví dụ: Đệ Cửu Điện Trụ · Lục Dực Chí Thiên"
+                    className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="entity-mode-select" className="block font-sans text-xs font-bold mb-1">
+                    Phân Khu Lưu Trữ *
+                  </label>
+                  <select
+                    id="entity-mode-select"
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as EntityMode)}
+                    className="w-full px-3 py-2 font-sans text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  >
+                    <option value="VESSEL // 1:1">Tần Số Đơn · Dư Ảnh (SOLO ECHO // 単一波長)</option>
+                    <option value="LIMINAL // OPW">Vùng Nhiễu Sóng · Mộng Cảnh Mở (GLITCH REALM // 異常領域)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="entity-anomaly-select"
+                    className="block font-sans text-xs font-bold mb-1"
+                  >
+                    Cấp Độ Dị Thường *
+                  </label>
+                  <select
+                    id="entity-anomaly-select"
+                    value={anomalyClass}
+                    onChange={(e) => setAnomalyClass(e.target.value as AnomalyClass)}
+                    className="w-full px-3 py-2 font-sans text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  >
+                    <option value="Safe">Tĩnh Lặng (An Toàn)</option>
+                    <option value="Euclid">Biến Dị (Khó Lường)</option>
+                    <option value="Seraphic">Chí Thiên (Thần Tính)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="entity-author-input" className="block font-sans text-xs font-bold mb-1">
+                    Bút Danh Điển Quan
+                  </label>
+                  <input
+                    id="entity-author-input"
+                    type="text"
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                    className="w-full px-3 py-2 font-sans text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="entity-tagline-input" className="block font-sans text-xs font-bold mb-1">
+                  Lời Dẫn Tóm Tắt Ngoài Thẻ *
+                </label>
+                <input
+                  id="entity-tagline-input"
+                  type="text"
+                  value={tagline}
+                  onChange={(e) => setTagline(e.target.value)}
+                  placeholder="Một câu mô tả cô đọng hiển thị ngoài thẻ nhân vật..."
+                  className="w-full px-3 py-2 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                />
+                {errors.tagline && (
+                  <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.tagline}</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="entity-appearance-input"
+                    className="block font-sans text-xs font-bold mb-1"
+                  >
+                    Hình Tướng Biểu Hiện (Ngoại Hình)
+                  </label>
+                  <textarea
+                    id="entity-appearance-input"
+                    rows={2}
+                    value={appearance}
+                    onChange={(e) => setAppearance(e.target.value)}
+                    placeholder="Sáu đôi cánh bạc lỏng, vòng hào quang biển báo..."
+                    className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="entity-personality-input"
+                    className="block font-sans text-xs font-bold mb-1"
+                  >
+                    Tâm Tính & Quy Luật Ứng Xử
+                  </label>
+                  <textarea
+                    id="entity-personality-input"
+                    rows={2}
+                    value={personality}
+                    onChange={(e) => setPersonality(e.target.value)}
+                    placeholder="Điềm tĩnh, thánh khiết mà kỳ dị..."
+                    className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="entity-lore-input" className="block font-sans text-xs font-bold mb-1">
+                  Điển Tích & Bối Cảnh Hồ Sơ *
+                </label>
+                <textarea
+                  id="entity-lore-input"
+                  rows={3}
+                  value={lore}
+                  onChange={(e) => setLore(e.target.value)}
+                  placeholder="Biên soạn nguồn gốc dị thường, câu chuyện và quy tắc thế giới..."
+                  className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                />
+                {errors.lore && (
+                  <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.lore}</p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="entity-greeting-input"
+                  className="block font-sans text-xs font-bold mb-1"
+                >
+                  Lời Mở Đầu Mẫu (Greeting) *
+                </label>
+                <textarea
+                  id="entity-greeting-input"
+                  rows={3}
+                  value={greeting}
+                  onChange={(e) => setGreeting(e.target.value)}
+                  placeholder="Cảnh tượng và lời mở đầu mẫu đi kèm hồ sơ nhân vật..."
+                  className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                />
+                {errors.greeting && (
+                  <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.greeting}</p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="entity-secret-thought-input"
+                  className="flex items-center gap-1.5 font-sans text-xs font-bold mb-1 text-[#0022FF] dark:text-[#60A5FA]"
+                >
+                  <Eye className="w-3.5 h-3.5 text-[#E11D48]" />
+                  <span>Tâm Niệm Ẩn Giấu (Ghi chú nội tâm niêm phong trong hồ sơ)</span>
+                </label>
+                <textarea
+                  id="entity-secret-thought-input"
+                  rows={2}
+                  value={secretThought}
+                  onChange={(e) => setSecretThought(e.target.value)}
+                  placeholder="Dòng độc thoại thầm kín trong nội tâm thực thể chưa từng nói thành lời..."
+                  className="w-full p-2.5 text-sm bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                />
+              </div>
+
+              {/* Google AI Studio & Google Docs Guide Links */}
+              <div className="p-3.5 border-2 border-[#002BFF]/30 bg-[#F8FAFC] dark:bg-[#050814] space-y-3">
+                <div className="font-sans text-xs font-bold text-[#002BFF] dark:text-[#60A5FA]">
+                  Liên Kết Google AI Studio & Google Docs Hướng Dẫn (Định dạng https://)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="entity-aistudio-url-input"
+                      className="block font-sans text-xs font-bold mb-1"
+                    >
+                      Link Google AI Studio (Để người dùng bấm lấy)
+                    </label>
+                    <input
+                      id="entity-aistudio-url-input"
+                      type="url"
+                      value={aiStudioUrl}
+                      onChange={(e) => setAiStudioUrl(e.target.value)}
+                      placeholder="https://aistudio.google.com/..."
+                      className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                    />
+                    {errors.aiStudioUrl && (
+                      <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.aiStudioUrl}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="entity-guide-doc-url-input"
+                      className="block font-sans text-xs font-bold mb-1"
+                    >
+                      Link Google Docs Hướng Dẫn Riêng (Tùy chọn)
+                    </label>
+                    <input
+                      id="entity-guide-doc-url-input"
+                      type="url"
+                      value={guideDocUrl}
+                      onChange={(e) => setGuideDocUrl(e.target.value)}
+                      placeholder="https://docs.google.com/document/d/..."
+                      className="w-full px-3 py-2 font-tech text-xs bg-white dark:bg-[#080E22] border border-slate-300 dark:border-slate-700"
+                    />
+                    {errors.guideDocUrl && (
+                      <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.guideDocUrl}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Multi-Tag Selector + Custom Tag Creator */}
+              <div className="space-y-2">
+                <label
+                  htmlFor="register-custom-tag-input"
+                  className="block font-sans text-xs font-bold"
+                >
+                  Nhãn Tần Số Phân Loại (Chọn hoặc tạo nhãn mới) *
+                </label>
+
+                <div className="flex gap-2">
+                  <input
+                    id="register-custom-tag-input"
+                    type="text"
+                    value={customTagInput}
+                    onChange={(e) => setCustomTagInput(e.target.value)}
+                    onKeyDown={handleTagKeyDown}
+                    placeholder="Nhập nhãn mới (ví dụ: #Thiên-Nhãn) rồi nhấn Enter..."
+                    className="flex-1 px-3 py-1.5 font-tech text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomTag}
+                    className="px-3 py-1.5 bg-[#070B19] dark:bg-[#1E3A8A] text-white font-sans text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Thêm Nhãn</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {combinedTagOptions.map((tag) => {
+                    const active = selectedTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => toggleTag(tag)}
+                        className={`px-2.5 py-1 font-tech text-[11px] border transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#0022FF] text-white border-[#070B19]'
+                            : 'bg-[#F8FAFC] dark:bg-[#0D1633] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.tags && <p className="text-xs text-[#E11D48] font-sans">{errors.tags}</p>}
+              </div>
+            </div>
+
+            {/* Right: Interactive Display Image Editor & Source Picker */}
+            <div className="md:col-span-4 space-y-4">
+              <DisplayImageEditor
+                imageUrl={svgArtVariant ? undefined : avatarUrl}
+                svgArtVariant={svgArtVariant}
+                name={name || 'Bản Xem Trước'}
+                entityId={editingEntity?.id || '#SRPH-MỚI'}
+                posX={avatarPosX}
+                posY={avatarPosY}
+                scale={avatarScale}
+                fit={avatarFit}
+                showFitToggle
+                showRatioToggle
+                idPrefix="entity-avatar"
+                onChange={(next) => {
+                  setAvatarPosX(next.posX);
+                  setAvatarPosY(next.posY);
+                  setAvatarScale(next.scale);
+                  setAvatarFit(next.fit);
+                }}
+              />
+
+              <div>
+                <label htmlFor="avatar-url-input" className="block font-sans text-xs font-bold mb-1">
+                  Đường Dẫn Ảnh Display (URL)
+                </label>
+                <input
+                  id="avatar-url-input"
+                  type="text"
+                  value={avatarUrl}
+                  onChange={(e) => {
+                    setAvatarUrl(e.target.value);
+                    setSvgArtVariant(undefined);
+                  }}
+                  placeholder="https://... hoặc chọn Kho Tranh Mẫu"
+                  className="w-full px-2.5 py-1.5 font-tech text-xs bg-[#F8FAFC] dark:bg-[#050814] border border-slate-300 dark:border-slate-700"
+                />
+                {errors.avatarUrl && (
+                  <p className="mt-1 text-xs text-[#E11D48] font-sans">{errors.avatarUrl}</p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="avatar-file-upload"
+                  className="block font-sans text-xs font-bold mb-1"
+                >
+                  Hoặc Tải Ảnh Cục Bộ (Lưu Trên Máy Này)
+                </label>
+                <label
+                  htmlFor="avatar-file-upload"
+                  className="w-full py-2 px-3 border border-dashed border-[#0022FF] text-[#0022FF] dark:text-[#60A5FA] font-sans text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#0022FF]/5"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Chọn Tệp Hình Ảnh</span>
+                </label>
+                <input
+                  id="avatar-file-upload"
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUploadFile}
+                  className="sr-only"
+                />
+                {avatarUrl.startsWith('data:') && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Lưu ý: Để ảnh hiển thị cho mọi người trên đám mây, hãy dùng đường dẫn URL hoặc Kho Tranh Mẫu bên dưới.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <span className="block font-sans text-xs font-bold mb-1.5">
+                  Kho Tranh Nguyên Bản Lưu Trữ Quán
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PRESET_PORTRAITS.map((presetItem) => (
+                    <button
+                      key={presetItem.label}
+                      type="button"
+                      onClick={() => {
+                        if (presetItem.svgArtVariant) {
+                          setSvgArtVariant(presetItem.svgArtVariant);
+                          setAvatarUrl('');
+                        } else if (presetItem.avatarUrl) {
+                          setAvatarUrl(presetItem.avatarUrl);
+                          setSvgArtVariant(undefined);
+                        }
+                      }}
+                      className="px-2 py-1.5 text-left font-sans text-[11px] border border-slate-300 dark:border-slate-700 hover:border-[#0022FF] truncate"
+                    >
+                      {presetItem.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="sync-rate-slider" className="block font-sans text-xs font-bold mb-1">
+                  Độ Đồng Điệu Khởi Điểm: {syncRate}%
+                </label>
+                <input
+                  id="sync-rate-slider"
+                  type="range"
+                  min={50}
+                  max={100}
+                  value={syncRate}
+                  onChange={(e) => setSyncRate(parseInt(e.target.value, 10))}
+                  className="w-full accent-[#0022FF]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t-2 border-[#070B19] dark:border-[#1E3A8A] flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 border border-slate-300 dark:border-slate-700 font-sans text-xs font-bold text-slate-700 dark:text-slate-200"
+            >
+              Hủy Bỏ
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="px-6 py-2.5 bg-[#0022FF] text-white font-sans text-xs font-bold hover:bg-[#0047AB] disabled:opacity-50 shadow-[4px_4px_0px_#070B19] whitespace-nowrap inline-flex items-center gap-2"
+            >
+              {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              <span>{editingEntity ? 'Lưu Cập Nhật Hồ Sơ' : 'Niêm Phong & Đăng Tải'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

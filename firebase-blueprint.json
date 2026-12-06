@@ -1,0 +1,382 @@
+{
+  "entities": {
+    "ArchiveEntity": {
+      "title": "ArchiveEntity",
+      "description": "Hồ sơ nhân vật nhập vai hoặc thế giới mở Hư Giới do Chủ Sở Hữu lưu trữ.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Mã định danh hiển thị của thực thể (ví dụ #SRPH-042).",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^#[A-Z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Danh xưng chính thức của nhân vật hoặc cõi giới.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "jpSubtitle": {
+          "type": "string",
+          "description": "Phụ đề Hán-Việt hoặc biểu ngữ nguyên bản.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mode": {
+          "type": "string",
+          "description": "Phân khu lưu trữ.",
+          "enum": ["VESSEL // 1:1", "LIMINAL // OPW"]
+        },
+        "anomalyClass": {
+          "type": "string",
+          "description": "Cấp độ dị thường.",
+          "enum": ["Safe", "Euclid", "Seraphic"]
+        },
+        "syncRate": {
+          "type": "integer",
+          "description": "Độ đồng điệu từ 0 đến 100."
+        },
+        "tagline": {
+          "type": "string",
+          "description": "Lời dẫn tóm tắt hiển thị trên thẻ.",
+          "minLength": 6,
+          "maxLength": 280
+        },
+        "appearance": {
+          "type": "string",
+          "description": "Mô tả hình tướng và diện mạo.",
+          "minLength": 2,
+          "maxLength": 1200
+        },
+        "personality": {
+          "type": "string",
+          "description": "Tính cách hoặc quy luật vận hành.",
+          "minLength": 2,
+          "maxLength": 1200
+        },
+        "lore": {
+          "type": "string",
+          "description": "Hồ sơ điển tích và bối cảnh lưu trữ.",
+          "minLength": 15,
+          "maxLength": 4000
+        },
+        "greeting": {
+          "type": "string",
+          "description": "Lời thoại mở đầu khi khởi tạo nhập vai.",
+          "minLength": 10,
+          "maxLength": 3000
+        },
+        "secretThought": {
+          "type": "string",
+          "description": "Tâm niệm ẩn giấu hoặc trạng thái ngầm mở khóa qua Thiên Nhãn Soi Tâm.",
+          "minLength": 4,
+          "maxLength": 800
+        },
+        "author": {
+          "type": "string",
+          "description": "Bút danh Điển Quan ghi chép.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "coordinates": {
+          "type": "string",
+          "description": "Tọa độ thu sóng dị thường.",
+          "minLength": 3,
+          "maxLength": 60
+        },
+        "tags": {
+          "type": "array",
+          "description": "Danh sách nhãn phân loại (tối đa 15 nhãn)."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Đường dẫn ảnh chân dung.",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "avatarPosX": {
+          "type": "integer",
+          "description": "Vị trí căn ngang ảnh hiển thị (0 đến 100%)."
+        },
+        "avatarPosY": {
+          "type": "integer",
+          "description": "Vị trí căn dọc ảnh hiển thị (0 đến 100%)."
+        },
+        "avatarScale": {
+          "type": "integer",
+          "description": "Tỷ lệ thu phóng ảnh hiển thị (100 đến 250%)."
+        },
+        "avatarFit": {
+          "type": "string",
+          "description": "Chế độ lấp khung ảnh hiển thị.",
+          "enum": ["cover", "contain"]
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Đường dẫn video chuyển động.",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "aiStudioUrl": {
+          "type": "string",
+          "description": "Đường dẫn Google AI Studio gắn kèm nhân vật để người dùng bấm lấy link.",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://.*"
+        },
+        "guideDocUrl": {
+          "type": "string",
+          "description": "Đường dẫn Google Docs hướng dẫn riêng cho nhân vật (nếu có).",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://.*"
+        },
+        "svgArtVariant": {
+          "type": "string",
+          "description": "Biến thể đồ họa vector nguyên bản.",
+          "enum": [
+            "chrome-signage",
+            "klein-wings",
+            "riso-ophanim",
+            "ocular-semaphore",
+            "pole-labyrinth",
+            "seraph-sigil"
+          ]
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Trạng thái công khai cho khách truy cập đọc."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID Firebase của Chủ Sở Hữu tạo bản ghi.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm khởi tạo chuẩn máy chủ."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm cập nhật gần nhất chuẩn máy chủ."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "mode",
+        "anomalyClass",
+        "syncRate",
+        "tagline",
+        "appearance",
+        "personality",
+        "lore",
+        "greeting",
+        "author",
+        "coordinates",
+        "tags",
+        "isPublished",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Cấu hình văn bản giao diện, chủ đề mặc định và nhạc nền do Chủ Sở Hữu quản lý.",
+      "type": "object",
+      "properties": {
+        "brandTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "brandSubtitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "gateHeadline": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 180
+        },
+        "gateSubtext": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 600
+        },
+        "gateButtonLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "heroHeadline": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 180
+        },
+        "heroDescription": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 600
+        },
+        "footerNote": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 200
+        },
+        "defaultTheme": {
+          "type": "string",
+          "enum": ["daylight", "risograph", "midnight"]
+        },
+        "bgmPreset": {
+          "type": "string",
+          "enum": ["seraphic-chime", "dusk-organ", "rain-wire"]
+        },
+        "bgmVolume": {
+          "type": "integer"
+        },
+        "customTags": {
+          "type": "array"
+        },
+        "guideDocUrl": {
+          "type": "string",
+          "description": "Đường dẫn Google Docs hướng dẫn sử dụng do Chủ Quán soạn.",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://.*"
+        },
+        "aiStudioUrl": {
+          "type": "string",
+          "description": "Đường dẫn Google AI Studio mặc định của kho lưu trữ.",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://.*"
+        },
+        "gateDisplayImageUrl": {
+          "type": "string",
+          "description": "Đường dẫn ảnh hiển thị tại màn hình cổng vào chính.",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^(https://.*|/src/assets/images/.*)$"
+        },
+        "gateDisplayPosX": {
+          "type": "integer",
+          "description": "Vị trí căn ngang ảnh cổng vào (0 đến 100%)."
+        },
+        "gateDisplayPosY": {
+          "type": "integer",
+          "description": "Vị trí căn dọc ảnh cổng vào (0 đến 100%)."
+        },
+        "gateDisplayScale": {
+          "type": "integer",
+          "description": "Tỷ lệ thu phóng ảnh cổng vào (100 đến 250%)."
+        },
+        "heroDisplayImageUrl": {
+          "type": "string",
+          "description": "Đường dẫn ảnh hiển thị tại khung Đại Sảnh lưu trữ.",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^(https://.*|/src/assets/images/.*)$"
+        },
+        "heroDisplayPosX": {
+          "type": "integer",
+          "description": "Vị trí căn ngang ảnh Đại Sảnh (0 đến 100%)."
+        },
+        "heroDisplayPosY": {
+          "type": "integer",
+          "description": "Vị trí căn dọc ảnh Đại Sảnh (0 đến 100%)."
+        },
+        "heroDisplayScale": {
+          "type": "integer",
+          "description": "Tỷ lệ thu phóng ảnh Đại Sảnh (100 đến 250%)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "brandTitle",
+        "brandSubtitle",
+        "gateHeadline",
+        "gateSubtext",
+        "gateButtonLabel",
+        "heroHeadline",
+        "heroDescription",
+        "footerNote",
+        "defaultTheme",
+        "bgmPreset",
+        "bgmVolume",
+        "customTags",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Bản ghi định danh Điển Quan tối cao.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    },
+    "ConnectionProbe": {
+      "title": "ConnectionProbe",
+      "description": "Tài liệu kiểm tra kết nối máy chủ Firestore khi khởi động.",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/entities/{entityId}": {
+      "schema": { "$ref": "#/entities/ArchiveEntity" },
+      "description": "Danh sách nhân vật và cõi giới công khai cho khách đọc, chỉ Chủ Sở Hữu mới được thêm, sửa, xóa."
+    },
+    "/siteConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SiteConfig" },
+      "description": "Cấu hình toàn trang (configId = main), khách đọc công khai, chỉ Chủ Sở Hữu được ghi."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Bảng tra cứu quyền Chủ Sở Hữu theo UID."
+    },
+    "/test/{probeId}": {
+      "schema": { "$ref": "#/entities/ConnectionProbe" },
+      "description": "Đường dẫn kiểm tra kết nối khởi động."
+    }
+  }
+}

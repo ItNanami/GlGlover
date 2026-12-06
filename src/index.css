@@ -1,0 +1,672 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Tiny5', 'VT323', 'Be Vietnam Pro', monospace;
+    --font-pixel: 'VT323', 'Tiny5', 'Be Vietnam Pro', monospace;
+    --font-sans: 'Be Vietnam Pro', 'Noto Sans JP', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Consolas', monospace;
+
+    --bg-main: #F8FAFC;
+    --bg-surface: #FFFFFF;
+    --bg-sub: #EFF6FF;
+    --text-main: #070B19;
+    --text-muted: #475569;
+    --cobalt: #002BFF;
+    --cobalt-dark: #001BB0;
+    --sky: #38BDF8;
+    --crimson: #E11D48;
+    --border: #002BFF;
+    --grid-line: rgba(0, 43, 255, 0.08);
+    --shadow-main: 4px 4px 0px #002BFF;
+    --shadow-dark: 3px 3px 0px #070B19;
+    --shadow-red: 4px 4px 0px #E11D48;
+  }
+
+  html[data-theme="risograph"] {
+    --bg-main: #FAF7F1;
+    --bg-surface: #FFFDF9;
+    --bg-sub: #F2EFE7;
+    --text-main: #091538;
+    --text-muted: #475569;
+    --cobalt: #002BFF;
+    --cobalt-dark: #001BB0;
+    --sky: #2563EB;
+    --crimson: #E11D48;
+    --border: #0A2472;
+    --grid-line: rgba(0, 43, 255, 0.09);
+    --shadow-main: 4px 4px 0px #0A2472;
+    --shadow-dark: 3px 3px 0px #091538;
+    --shadow-red: 4px 4px 0px #E11D48;
+  }
+
+  html.dark {
+    --bg-main: #040712;
+    --bg-surface: #0A1024;
+    --bg-sub: #101A38;
+    --text-main: #E0F2FE;
+    --text-muted: #94A3B8;
+    --cobalt: #38BDF8;
+    --cobalt-dark: #0284C7;
+    --sky: #0044FF;
+    --crimson: #FF1E56;
+    --border: #38BDF8;
+    --grid-line: rgba(56, 189, 248, 0.12);
+    --shadow-main: 4px 4px 0px #0038FF;
+    --shadow-dark: 3px 3px 0px #000000;
+    --shadow-red: 4px 4px 0px #FF1E56;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-main);
+    color: var(--text-main);
+    overflow-x: hidden;
+  }
+}
+
+/* 30px Cobalt Technical Grid Canvas matching attached brutalist prototype */
+.denchuu-grid-bg {
+  background-color: var(--bg-main);
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 30px 30px;
+  transition: background-color 0.25s, color 0.25s;
+}
+
+html[data-theme="risograph"] .denchuu-grid-bg {
+  background-image:
+    radial-gradient(rgba(9, 21, 56, 0.06) 0.75px, transparent 0.75px),
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 15px 15px, 30px 30px, 30px 30px;
+}
+
+/* Animated Liquid Chrome Top Ribbon */
+.chrome-bar {
+  height: 8px;
+  width: 100%;
+  position: relative;
+  z-index: 45;
+  background: linear-gradient(
+    125deg,
+    #e2e8f0 0%,
+    #ffffff 22%,
+    #64748b 38%,
+    #002bff 50%,
+    #f8fafc 66%,
+    #334155 82%,
+    #cbd5e1 100%
+  );
+  background-size: 200% 200%;
+  animation: chromeShift 7s ease infinite;
+}
+
+@keyframes chromeShift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+/* Cobalt Marquee Ticker */
+.ticker-wrap {
+  background: #002BFF;
+  color: #FFFFFF;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 5px 0;
+  overflow: hidden;
+  border-bottom: 2px solid #070B19;
+  position: relative;
+  z-index: 45;
+  white-space: nowrap;
+}
+
+.ticker-track {
+  display: inline-flex;
+  gap: 36px;
+  animation: marqueeScroll 32s linear infinite;
+}
+
+.ticker-track:hover {
+  animation-play-state: paused;
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+/* Common Brutalist Retro Window & Blue Gradient Titlebar */
+.retro-box {
+  background: var(--bg-surface);
+  border: 2px solid var(--border);
+  box-shadow: var(--shadow-main);
+}
+
+.retro-titlebar {
+  background: linear-gradient(90deg, #002BFF 0%, #1D4ED8 65%, #38BDF8 100%);
+  color: #FFFFFF;
+  border-bottom: 2px solid var(--border);
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  gap: 8px;
+}
+
+html.dark .retro-titlebar {
+  background: linear-gradient(90deg, #00188F 0%, #002BFF 60%, #0284C7 100%);
+}
+
+/* Vertical Crimson Dashed Suture Line */
+.crimson-dashed,
+.crimson-suture-line {
+  width: 3px;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--crimson) 0px,
+    var(--crimson) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+}
+
+/* Midnight CRT Scanlines Overlay */
+.crt-scanlines {
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.2),
+    rgba(0, 0, 0, 0.2) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+/* Legacy class alias for any secondary modal titlebars */
+.liquid-chrome-bar {
+  background: linear-gradient(90deg, #002BFF 0%, #1D4ED8 65%, #38BDF8 100%);
+}
+
+html.dark .liquid-chrome-bar {
+  background: linear-gradient(90deg, #00188F 0%, #002BFF 60%, #0284C7 100%);
+}
+
+/* Background Y2K Concentric Circles */
+.bg-decor {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  opacity: 0.16;
+}
+
+/* Typography helpers — Authentic Pixel Fonts with 100% Vietnamese Diacritic Support */
+.font-pixel {
+  font-family: var(--font-pixel);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  -webkit-font-smoothing: none;
+}
+
+.font-pixel-block {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  -webkit-font-smoothing: none;
+}
+
+/* Upscale VT323 slightly inside small utility classes so pixel glyphs remain super legible */
+.font-pixel.text-xs {
+  font-size: 1rem;
+  line-height: 1.15;
+}
+.font-pixel.text-sm {
+  font-size: 1.15rem;
+  line-height: 1.15;
+}
+.font-pixel.text-base {
+  font-size: 1.35rem;
+  line-height: 1.15;
+}
+.font-pixel.text-\[11px\] {
+  font-size: 0.92rem;
+  line-height: 1.1;
+}
+.font-pixel.text-\[13px\] {
+  font-size: 1.05rem;
+  line-height: 1.15;
+}
+
+.font-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glitch Brand Hover */
+@keyframes glitchSkew {
+  0% {
+    transform: translate(0);
+    text-shadow: -2px 0 var(--crimson), 2px 0 #38BDF8;
+  }
+  50% {
+    transform: translate(2px, -1px);
+    text-shadow: 2px 0 var(--crimson), -2px 0 #002BFF;
+  }
+  100% {
+    transform: translate(0);
+    text-shadow: none;
+  }
+}
+
+.hover-glitch:hover {
+  animation: glitchSkew 0.3s steps(2) infinite;
+}
+
+/* Random Frequency Tuning Glitch Box */
+@keyframes screenGlitch {
+  0% {
+    transform: translate(-3px, 0);
+  }
+  50% {
+    transform: translate(3px, 1px);
+  }
+  100% {
+    transform: translate(0);
+  }
+}
+
+.tuning-box-glitch {
+  animation: screenGlitch 0.25s steps(3) infinite;
+}
+
+/* Audio EQ Bars */
+@keyframes eqBounce {
+  0%, 100% {
+    height: 4px;
+  }
+  50% {
+    height: 18px;
+  }
+}
+
+.eq-bar-active {
+  animation: eqBounce 0.55s ease-in-out infinite;
+}
+
+/* Resting Cobalt-Blue Theme Filter on Character Cards -> Full Original Color on Hover/Focus/Active */
+.entity-cobalt-media {
+  filter: grayscale(100%) contrast(1.12) brightness(1.06) sepia(55%) hue-rotate(192deg) saturate(420%);
+  transition: filter 280ms cubic-bezier(0.16, 1, 0.3, 1), transform 350ms ease;
+}
+
+html[data-theme="risograph"] .entity-cobalt-media {
+  filter: grayscale(100%) contrast(1.18) brightness(1.03) sepia(58%) hue-rotate(190deg) saturate(340%);
+}
+
+html.dark .entity-cobalt-media {
+  filter: grayscale(100%) contrast(1.18) brightness(0.96) sepia(55%) hue-rotate(184deg) saturate(380%);
+}
+
+.entity-cobalt-veil {
+  background: linear-gradient(155deg, rgba(0, 43, 255, 0.45) 0%, rgba(29, 78, 216, 0.38) 60%, rgba(0, 43, 255, 0.5) 100%);
+  mix-blend-mode: screen;
+  opacity: 0.72;
+  transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-theme="risograph"] .entity-cobalt-veil {
+  background: linear-gradient(155deg, rgba(10, 36, 114, 0.42) 0%, rgba(0, 43, 255, 0.36) 100%);
+  mix-blend-mode: color;
+  opacity: 0.85;
+}
+
+html.dark .entity-cobalt-veil {
+  background: linear-gradient(155deg, rgba(56, 189, 248, 0.32) 0%, rgba(0, 43, 255, 0.48) 100%);
+  mix-blend-mode: screen;
+  opacity: 0.65;
+}
+
+.group:hover .entity-cobalt-media,
+.group:focus-within .entity-cobalt-media,
+.entity-card-revealed .entity-cobalt-media {
+  filter: none;
+  transform: scale(1.04);
+}
+
+/* Weirdcore / Y2K Static Glitch Hover Burst on Character Cards */
+@keyframes cardSignalGlitch {
+  0% {
+    filter: contrast(1.55) saturate(1.75) hue-rotate(-16deg) brightness(1.08);
+    transform: scale(1.06) translate(-4px, 1px) skewX(-3deg);
+  }
+  7% {
+    filter: contrast(1.4) saturate(1.4) hue-rotate(14deg) brightness(0.95);
+    transform: scale(1.065) translate(4px, -1px) skewX(3deg);
+  }
+  14% {
+    filter: contrast(1.25) saturate(1.25) hue-rotate(-8deg);
+    transform: scale(1.05) translate(-2px, 0) skewX(-1.5deg);
+  }
+  22% {
+    filter: none;
+    transform: scale(1.04) translate(0, 0);
+  }
+  74% {
+    filter: none;
+    transform: scale(1.04) translate(0, 0);
+  }
+  78% {
+    filter: contrast(1.38) saturate(1.45) hue-rotate(-10deg);
+    transform: scale(1.05) translate(3px, 0) skewX(2deg);
+  }
+  82% {
+    filter: contrast(1.28) hue-rotate(10deg);
+    transform: scale(1.045) translate(-3px, 1px) skewX(-1.8deg);
+  }
+  87% {
+    filter: none;
+    transform: scale(1.04) translate(0, 0);
+  }
+  100% {
+    filter: none;
+    transform: scale(1.04) translate(0, 0);
+  }
+}
+
+@keyframes staticNoiseJitter {
+  0% {
+    background-position: 0px 0px, 0px 0px;
+    opacity: 0.62;
+  }
+  25% {
+    background-position: 34px -22px, 0px 2px;
+    opacity: 0.44;
+  }
+  50% {
+    background-position: -28px 30px, 0px 1px;
+    opacity: 0.56;
+  }
+  75% {
+    background-position: 18px 16px, 0px 3px;
+    opacity: 0.38;
+  }
+  100% {
+    background-position: -24px -32px, 0px 0px;
+    opacity: 0.5;
+  }
+}
+
+@keyframes glitchTearSliceA {
+  0%, 100% {
+    opacity: 0;
+    transform: translateY(14%) translateX(0);
+  }
+  5% {
+    opacity: 0.95;
+    transform: translateY(18%) translateX(-8px);
+  }
+  12% {
+    opacity: 0.85;
+    transform: translateY(62%) translateX(9px);
+  }
+  20% {
+    opacity: 0;
+  }
+  56% {
+    opacity: 0;
+  }
+  62% {
+    opacity: 0.9;
+    transform: translateY(38%) translateX(-7px);
+  }
+  70% {
+    opacity: 0;
+  }
+}
+
+@keyframes glitchTearSliceB {
+  0%, 100% {
+    opacity: 0;
+    transform: translateY(72%) translateX(0);
+  }
+  8% {
+    opacity: 0.92;
+    transform: translateY(76%) translateX(8px);
+  }
+  16% {
+    opacity: 0.72;
+    transform: translateY(28%) translateX(-8px);
+  }
+  25% {
+    opacity: 0;
+  }
+  72% {
+    opacity: 0;
+  }
+  79% {
+    opacity: 0.88;
+    transform: translateY(54%) translateX(7px);
+  }
+  86% {
+    opacity: 0;
+  }
+}
+
+@keyframes scanBeamSweep {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.78;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateY(420%);
+    opacity: 0;
+  }
+}
+
+@keyframes titleRgbFlicker {
+  0% {
+    text-shadow: -2px 0 #E11D48, 2px 0 #38BDF8;
+    transform: translateX(-1px);
+  }
+  33% {
+    text-shadow: 2px 0 #E11D48, -2px 0 #002BFF;
+    transform: translateX(1px);
+  }
+  66% {
+    text-shadow: -1px 0 #38BDF8, 1px 0 #E11D48;
+    transform: translateX(0);
+  }
+  100% {
+    text-shadow: -1px 0 rgba(225, 29, 72, 0.35), 1px 0 rgba(56, 189, 248, 0.4);
+    transform: translateX(0);
+  }
+}
+
+.group:hover .entity-cobalt-media {
+  animation: cardSignalGlitch 1.9s steps(2, end) infinite;
+}
+
+.entity-glitch-static {
+  opacity: 0;
+  pointer-events: none;
+  background-image:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.48'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(
+      0deg,
+      rgba(7, 11, 25, 0.24) 0px,
+      rgba(7, 11, 25, 0.24) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  background-size: 96px 96px, 100% 3px;
+  mix-blend-mode: normal;
+  transition: opacity 120ms ease;
+}
+
+.group:hover .entity-glitch-static {
+  opacity: 0.52;
+  animation: staticNoiseJitter 0.16s steps(3) infinite;
+}
+
+.entity-glitch-tear-a {
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(7, 11, 25, 0.35) 0%, rgba(56, 189, 248, 0.92) 20%, rgba(255, 255, 255, 0.95) 48%, rgba(225, 29, 72, 0.92) 82%, transparent 100%);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.55);
+}
+
+.group:hover .entity-glitch-tear-a {
+  animation: glitchTearSliceA 1.35s steps(2, end) infinite;
+}
+
+.entity-glitch-tear-b {
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(225, 29, 72, 0.9) 0%, rgba(0, 43, 255, 0.9) 48%, rgba(56, 189, 248, 0.92) 100%);
+  mix-blend-mode: difference;
+}
+
+.group:hover .entity-glitch-tear-b {
+  animation: glitchTearSliceB 1.6s steps(2, end) infinite;
+}
+
+.entity-glitch-scanbeam {
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 43, 255, 0.38) 38%, rgba(56, 189, 248, 0.65) 50%, rgba(225, 29, 72, 0.45) 58%, transparent 100%);
+}
+
+.group:hover .entity-glitch-scanbeam {
+  animation: scanBeamSweep 1.35s linear infinite;
+}
+
+.group:hover .entity-title-glitch {
+  animation: titleRgbFlicker 0.36s steps(2) 1 forwards;
+}
+
+.group:hover .entity-cobalt-veil,
+.group:focus-within .entity-cobalt-veil,
+.entity-card-revealed .entity-cobalt-veil {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chrome-bar,
+  .ticker-track,
+  .hover-glitch:hover,
+  .tuning-box-glitch,
+  .eq-bar-active,
+  .group:hover .entity-cobalt-media,
+  .group:hover .entity-glitch-static,
+  .group:hover .entity-glitch-tear-a,
+  .group:hover .entity-glitch-tear-b,
+  .group:hover .entity-glitch-scanbeam,
+  .group:hover .entity-title-glitch {
+    animation: none;
+  }
+  .entity-cobalt-media,
+  .entity-cobalt-veil,
+  .group:hover .entity-cobalt-media,
+  .group:focus-within .entity-cobalt-media,
+  .entity-card-revealed .entity-cobalt-media {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Official "Sign in with Google" Material Button Styling */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  -webkit-appearance: none;
+  background-color: #FFFFFF;
+  background-image: none;
+  border: 1px solid #747775;
+  border-radius: 2px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: 'Be Vietnam Pro', arial, sans-serif;
+  font-size: 14px;
+  height: 40px;
+  letter-spacing: 0.2px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 14px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.18s, border-color 0.18s, box-shadow 0.18s;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: auto;
+  max-width: 400px;
+  min-width: min-content;
+}
+
+.gsi-material-button .gsi-material-button-icon {
+  height: 20px;
+  margin-right: 10px;
+  min-width: 20px;
+  width: 20px;
+}
+
+.gsi-material-button .gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  height: 100%;
+  justify-content: space-between;
+  position: relative;
+  width: 100%;
+}
+
+.gsi-material-button .gsi-material-button-contents {
+  flex-grow: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+.gsi-material-button .gsi-material-button-state {
+  transition: opacity 0.18s;
+  bottom: 0;
+  left: 0;
+  opacity: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.gsi-material-button:hover {
+  box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+}
+
+.gsi-material-button:hover .gsi-material-button-state {
+  background-color: #303030;
+  opacity: 0.06;
+}
